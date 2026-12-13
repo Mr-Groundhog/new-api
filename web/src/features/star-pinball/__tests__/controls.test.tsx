@@ -177,7 +177,13 @@ describe('Star Pinball controls', () => {
       })
     renderGame()
     const start = await screen.findByRole('button', { name: 'Start game' })
+    expect(
+      screen.getByText('50 seconds · 3 star maps · Once daily')
+    ).toBeVisible()
     expect(screen.getByText(/Dim stars are already cleared/)).toBeVisible()
+    expect(
+      screen.getByText(/hit gold stars directly for 200 extra points/)
+    ).toBeVisible()
     expect(startGame).not.toHaveBeenCalled()
     fireEvent.click(start)
     await screen.findByRole('button', {

@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils'
 
 import '@/styles/star-pinball.css'
 
-import { HEIGHT, WIDTH, MAX_SCORE, aimAt } from './game'
+import { GOLD_BONUS, HEIGHT, WIDTH, aimAt } from './game'
 import { usePinball } from './use-pinball'
 
 function PinballOverlay({ game }: { game: ReturnType<typeof usePinball> }) {
@@ -95,9 +95,7 @@ function PinballOverlay({ game }: { game: ReturnType<typeof usePinball> }) {
         {t('Star Pinball')}
       </h3>
       <p className='font-bold text-cyan-200'>
-        {t('50 seconds · 3 star maps · Up to {{score}} points', {
-          score: formatNumber(MAX_SCORE, locale),
-        })}
+        {t('50 seconds · 3 star maps · Once daily')}
       </p>
       <p>
         {t(
@@ -107,6 +105,12 @@ function PinballOverlay({ game }: { game: ReturnType<typeof usePinball> }) {
       <p>
         {t(
           'Hit white stars to score. Dim stars are already cleared. Clear all five in a group for bonus points and a shockwave.'
+        )}
+      </p>
+      <p className='font-medium text-amber-200'>
+        {t(
+          'From map 2, hit gold stars directly for {{points}} extra points each. Bursts and shockwaves clear them without the bonus.',
+          { points: formatNumber(GOLD_BONUS, locale) }
         )}
       </p>
       <Button

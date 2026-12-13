@@ -69,6 +69,10 @@ export class StarAudio {
       case 'gate':
         this.tone(1100, 200, 0.32, 0.04)
         break
+      case 'gold':
+        this.tone(988, 1047, 0.26, 0.065)
+        this.tone(1319, 1568, 0.35, 0.055, 0.07)
+        break
       case 'star':
         if (effect.at - this.lastHit >= 50) {
           const pitch = [523, 587, 659, 784, 880, 1047][effect.level]
@@ -128,6 +132,7 @@ export class StarEffects {
       if (event.kind === 'launch') this.lastChain = undefined
       let color = PALETTES[stage][event.level % 2]
       if (event.kind === 'gate') color = GATES[event.level]
+      if (event.kind === 'gold') color = CHARGE[2]
       if (event.kind === 'blast') {
         color = CHARGE[[48, 72, 100].indexOf(event.level)]
       }
@@ -153,11 +158,12 @@ export class StarEffects {
       if (reduced) continue
       const major = ripple.kind === 'blast' || ripple.kind === 'chain'
       if (major && ripple.level === 100) this.shakeUntil = ripple.at + 100
+      const sparks = ripple.kind === 'gold' ? 40 : 16
       this.sparks.burst(
         ripple,
         ripple.color,
         ripple.at + (major ? 60 : 0),
-        major ? 118 : 16,
+        major ? 118 : sparks,
         quality
       )
     }
@@ -227,12 +233,13 @@ export class StarEffects {
       }
       if (!ripple.points) continue
       ctx.globalAlpha = Math.min(1, (1 - progress) * 2)
-      ctx.font = kind === 'chain' ? '900 33px system-ui' : 'bold 24px system-ui'
+      const highlight = kind === 'chain' || kind === 'gold'
+      ctx.font = highlight ? '900 33px system-ui' : 'bold 24px system-ui'
       const offset = Math.max(28, ripple.y - 16 - (reduced ? 0 : 50 * progress))
       ctx.strokeStyle = '#060a24'
       ctx.lineWidth = 6
       ctx.strokeText(`+${ripple.points}`, ripple.x, offset)
-      ctx.fillStyle = kind === 'chain' ? '#ffda78' : '#ffffff'
+      ctx.fillStyle = highlight ? '#ffda78' : '#ffffff'
       ctx.fillText(`+${ripple.points}`, ripple.x, offset)
     }
     if (chain) {

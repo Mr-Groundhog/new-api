@@ -71,6 +71,10 @@ export class StarRenderer {
           continue
         }
         const phase = Math.sin(time / 430 + starIndex + index)
+        if (starIndex === group.goldStar) {
+          this.goldStar(star, phase)
+          continue
+        }
         this.sky.glow(ctx, star, color, 37 + phase * 4)
         ctx.fillStyle = '#ffffff'
         sparkle(ctx, star, 20 + phase * 2)
@@ -85,6 +89,34 @@ export class StarRenderer {
         else ctx.stroke()
       }
     }
+    ctx.restore()
+  }
+
+  private goldStar(point: Point, phase: number): void {
+    const ctx = this.ctx
+    this.sky.glow(ctx, point, '#ffad21', 52 + phase * 5)
+    ctx.save()
+    ctx.strokeStyle = '#fff2aa'
+    ctx.lineWidth = 2
+    circle(ctx, point, 25 + phase * 2)
+    ctx.stroke()
+    ctx.beginPath()
+    for (let corner = 0; corner < 10; corner++) {
+      const angle = (corner * Math.PI) / 5 - Math.PI / 2
+      const radius = corner % 2 === 0 ? 21 : 10
+      ctx.lineTo(
+        point.x + radius * Math.cos(angle),
+        point.y + radius * Math.sin(angle)
+      )
+    }
+    ctx.closePath()
+    ctx.strokeStyle = '#713310'
+    ctx.lineWidth = 5
+    ctx.stroke()
+    ctx.fillStyle = '#ffda43'
+    ctx.fill()
+    ctx.fillStyle = '#ffffe4'
+    sparkle(ctx, point, 10)
     ctx.restore()
   }
 

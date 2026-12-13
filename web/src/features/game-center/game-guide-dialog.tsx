@@ -11,6 +11,9 @@ import { Crosshair, Gamepad2, Gem, Lightbulb } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { GOLD_BONUS } from '@/features/star-pinball/game'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 
 import {
   GAME_KEY_STAR_PINBALL,
@@ -24,7 +27,7 @@ type GameGuideDialogProps = {
 }
 
 export function GameGuideDialog(props: GameGuideDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const isVaultDive = props.gameKey === GAME_KEY_VAULT_DIVE
   let title = t('Coin Capture Operation')
   let objective = t(
@@ -43,10 +46,16 @@ export function GameGuideDialog(props: GameGuideDialogProps) {
   } else if (props.gameKey === GAME_KEY_STAR_PINBALL) {
     title = t('Star Pinball')
     objective = t(
-      'Hit white stars to score. Each star dims on impact and one dot fills in the center of its group. Clear all five stars in a group for bonus points and a shockwave. Clear all three maps in 50 seconds for 8,000 points.'
+      'Hit white stars to score. Each star dims on impact and fills one dot. Clear all five in a group for a bonus and a shockwave.'
     )
     tip = t(
-      'The first two hits per ball expand its blast circle. When the circle covers several white stars, tap to clear them all at once. The ball enters one portal and exits through the other of the same color.'
+      'From map 2, hit gold stars directly for {{points}} extra points each. Bursts and shockwaves clear them without the bonus.',
+      {
+        points: formatNumber(
+          GOLD_BONUS,
+          toIntlLocale(i18n.resolvedLanguage || i18n.language)
+        ),
+      }
     )
     controls = t(
       'Drag to aim, release to launch and tap again to burst. Or use the left and right arrows and Space.'
@@ -84,6 +93,13 @@ export function GameGuideDialog(props: GameGuideDialogProps) {
             <dd className='text-muted-foreground mt-1 text-sm leading-relaxed'>
               {tip}
             </dd>
+            {props.gameKey === GAME_KEY_STAR_PINBALL && (
+              <dd className='text-muted-foreground mt-1 text-sm leading-relaxed'>
+                {t(
+                  'Aim ahead of moving stars. The first two hits expand the blast circle. Tap to burst after hitting gold. Portals of the same color are linked.'
+                )}
+              </dd>
+            )}
           </div>
         </div>
         {isVaultDive && (

@@ -11,6 +11,7 @@ import (
 const (
 	MaxScore   = 8000
 	DurationMS = 50_000
+	goldBonus  = 200
 	stepMS     = 20
 	units      = 200
 	width      = 720
@@ -24,8 +25,11 @@ type Point struct {
 }
 
 type Constellation struct {
-	Center Point    `json:"center"`
-	Stars  [5]Point `json:"stars"`
+	Center   Point    `json:"center"`
+	Stars    [5]Point `json:"stars"`
+	GoldStar *int     `json:"goldStar,omitempty"`
+	Spin     int64    `json:"spin,omitempty"`
+	DriftX   int64    `json:"driftX,omitempty"`
 }
 
 type Stage struct {
@@ -44,16 +48,16 @@ func NewGame(gameDay string) *Game {
 	seed := sha256.Sum256([]byte(gameDay))
 	game := &Game{Stages: [3]Stage{
 		{EndMS: 14_000, Value: 60, Bonus: 100, Portals: []Point{}},
-		{EndMS: 30_000, Value: 80, Bonus: 100, Portals: []Point{{88, 426}, {628, 295}}},
-		{EndMS: DurationMS, Value: 100, Bonus: 150, Portals: []Point{{86, 452}, {627, 117}, {614, 653}, {102, 267}}},
+		{EndMS: 30_000, Value: 40, Bonus: 100, Portals: []Point{{88, 426}, {628, 295}}},
+		{EndMS: DurationMS, Value: 60, Bonus: 150, Portals: []Point{{72, 452}, {648, 135}, {648, 653}, {72, 267}}},
 	}}
 	layouts := [3][2][]Point{
 		{{{220, 196}, {364, 177}, {355, 554}, {499, 575}},
 			{{344, 194}, {488, 213}, {219, 529}, {360, 559}}},
 		{{{210, 211}, {354, 189}, {498, 211}, {304, 579}, {448, 567}},
 			{{266, 196}, {410, 172}, {214, 559}, {358, 543}, {502, 559}}},
-		{{{204, 161}, {348, 147}, {483, 202}, {484, 349}, {390, 461}, {352, 602}},
-			{{228, 185}, {372, 170}, {462, 286}, {321, 332}, {307, 479}, {364, 614}}},
+		{{{206, 161}, {387, 147}, {513, 271}, {481, 421}, {306, 461}, {352, 610}},
+			{{212, 184}, {393, 170}, {514, 292}, {329, 332}, {241, 481}, {377, 612}}},
 	}
 	shapes := [][5]Point{
 		{{0, -65}, {63, -14}, {39, 51}, {-36, 55}, {-64, -9}},
@@ -70,7 +74,21 @@ func NewGame(gameDay string) *Game {
 				center.X = width - center.X
 			}
 			group := Constellation{Center: center}
-			shape := shapes[int(seed[6+index*6+groupIndex])%len(shapes)]
+			pattern := int(seed[6+index*6+groupIndex])
+			if index > 0 {
+				goldStar := pattern % len(group.Stars)
+				group.GoldStar = &goldStar
+				if index == 2 {
+					group.Spin = int64(24 + pattern%9)
+					group.DriftX = 16
+				} else if groupIndex%2 == int(variant>>2&1) {
+					group.Spin = int64(14 + pattern%7)
+				}
+				if pattern&1 != 0 {
+					group.Spin = -group.Spin
+				}
+			}
+			shape := shapes[pattern%len(shapes)]
 			if groupIndex > 0 {
 				previous := stage.Groups[groupIndex-1].Center
 				dx, dy := float64(previous.X-center.X), float64(previous.Y-center.Y)
@@ -100,6 +118,10 @@ func NewGame(gameDay string) *Game {
 			stage.Groups = append(stage.Groups, group)
 		}
 		for portalIndex := range stage.Portals {
+			if index == 2 {
+				stage.Portals[portalIndex].X += int64(seed[24+portalIndex]%25) - 12
+				stage.Portals[portalIndex].Y += int64(seed[28+portalIndex]%85) - 42
+			}
 			if variant&2 != 0 {
 				stage.Portals[portalIndex].X = width - stage.Portals[portalIndex].X
 			}
@@ -112,9 +134,31 @@ func NewGame(gameDay string) *Game {
 	return game
 }
 
+func (group Constellation) at(elapsedMS int64) Constellation {
+	if group.Spin == 0 {
+		return group
+	}
+	const scale = 10_000
+	angle := float64(group.Spin*elapsedMS) * math.Pi / 180_000
+	sine := int64(math.Round(math.Sin(angle) * scale))
+	cosine := int64(math.Round(math.Cos(angle) * scale))
+	origin := group.Center
+	group.Center.X += group.DriftX * sine / scale
+	for index, star := range group.Stars {
+		dx, dy := star.X-origin.X, star.Y-origin.Y
+		group.Stars[index] = Point{
+			X: group.Center.X + (dx*cosine-dy*sine)/scale,
+			Y: group.Center.Y + (dx*sine+dy*cosine)/scale,
+		}
+	}
+	return group
+}
+
 type run struct {
 	game       *Game
 	stage      int
+	stageStart int64
+	groups     [6]Constellation
 	elapsed    int64
 	readyAt    int64
 	explodeAt  int64
@@ -170,6 +214,11 @@ func (play *run) advance(until int64) {
 	for play.elapsed < until && play.stage < len(play.game.Stages) {
 		stage := &play.game.Stages[play.stage]
 		play.elapsed += stepMS
+		if play.explodeAt != 0 {
+			for index, group := range stage.Groups {
+				play.groups[index] = group.at(play.elapsed - play.stageStart)
+			}
+		}
 		for range 4 {
 			if play.explodeAt == 0 || play.cleared == len(stage.Groups) {
 				break
@@ -192,6 +241,7 @@ func (play *run) checkStage() {
 		play.retireBall()
 	}
 	play.stage++
+	play.stageStart = play.elapsed
 	play.lit = [6][5]bool{}
 	play.complete = [6]bool{}
 	play.cleared = 0
@@ -251,10 +301,11 @@ func (play *run) fly(stage *Stage) {
 
 func (play *run) illuminate(center Point, radius int64, direct bool) {
 	stage := &play.game.Stages[play.stage]
-	for groupIndex, group := range stage.Groups {
+	for groupIndex := range stage.Groups {
 		if play.complete[groupIndex] {
 			continue
 		}
+		group := &play.groups[groupIndex]
 		for starIndex, star := range group.Stars {
 			if play.lit[groupIndex][starIndex] || !star.within(center, radius) {
 				continue
@@ -263,16 +314,20 @@ func (play *run) illuminate(center Point, radius int64, direct bool) {
 			play.score += stage.Value
 			if direct {
 				play.hits++
+				if group.GoldStar != nil && *group.GoldStar == starIndex {
+					play.score += goldBonus
+				}
 			}
 		}
 	}
-	for index, group := range stage.Groups {
+	for index := range stage.Groups {
 		if play.complete[index] || play.lit[index] != [5]bool{true, true, true, true, true} {
 			continue
 		}
 		play.complete[index] = true
 		play.cleared++
 		play.score += stage.Bonus
-		play.illuminate(Point{group.Center.X * units, group.Center.Y * units}, 85, false)
+		origin := play.groups[index].Center
+		play.illuminate(Point{origin.X * units, origin.Y * units}, 85, false)
 	}
 }

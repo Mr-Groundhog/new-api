@@ -4,6 +4,7 @@ export const WIDTH = 720
 export const HEIGHT = 900
 export const ORIGIN = { x: 360, y: 846 }
 export const MAX_SCORE = 8000
+export const GOLD_BONUS = 200
 export const DURATION_MS = 50_000
 export const TICK = 20
 export const BALL_RADIUS = 10
@@ -11,7 +12,13 @@ export const MAX_AIM = 960
 const UNITS = 200
 
 export type Point = { x: number; y: number }
-type Constellation = { center: Point; stars: Point[] }
+type Constellation = {
+  center: Point
+  stars: Point[]
+  goldStar?: number
+  spin?: number
+  driftX?: number
+}
 export type Stage = {
   endMs: number
   value: number
@@ -21,7 +28,15 @@ export type Stage = {
 }
 export type StarMap = { stages: Stage[] }
 export type GameEffect = Point & {
-  kind: 'launch' | 'bounce' | 'gate' | 'star' | 'chain' | 'blast' | 'stage'
+  kind:
+    | 'launch'
+    | 'bounce'
+    | 'gate'
+    | 'star'
+    | 'gold'
+    | 'chain'
+    | 'blast'
+    | 'stage'
   at: number
   level: number
   points: number
@@ -48,6 +63,7 @@ export function aimAt(point: Point): number {
 
 export class PinballGame {
   readonly map: StarMap
+  stage: Stage
   readonly movements: GameMovement[] = []
   readonly effects: GameEffect[] = []
   readonly lit = new Uint8Array(6)
@@ -68,12 +84,7 @@ export class PinballGame {
 
   constructor(map: StarMap) {
     this.map = map
-  }
-
-  get stage(): Stage {
-    return this.map.stages[
-      Math.min(this.stageIndex, this.map.stages.length - 1)
-    ]
+    this.stage = structuredClone(map.stages[0])
   }
 
   get finished(): boolean {
@@ -145,6 +156,7 @@ export class PinballGame {
     while (!this.finished && this.elapsed + TICK <= until) {
       const stage = this.stage
       this.elapsed += TICK
+      this.moveConstellations()
       if (this.explodeAt) {
         this.previous.x = this.position.x
         this.previous.y = this.position.y
@@ -163,6 +175,30 @@ export class PinballGame {
         }
       }
       this.checkStage()
+    }
+  }
+
+  private moveConstellations(): void {
+    const initial = this.map.stages[this.stageIndex].groups
+    const elapsed = this.elapsed - this.stageStartedAt
+    const scale = 10_000
+    for (let index = 0; index < this.stage.groups.length; index++) {
+      const group = this.stage.groups[index]
+      if (!group.spin) continue
+      const base = initial[index]
+      const angle = (group.spin * elapsed * Math.PI) / 180_000
+      const sine = Math.round(Math.sin(angle) * scale)
+      const cosine = Math.round(Math.cos(angle) * scale)
+      group.center.x =
+        base.center.x + Math.trunc(((group.driftX ?? 0) * sine) / scale)
+      for (let star = 0; star < group.stars.length; star++) {
+        const dx = base.stars[star].x - base.center.x
+        const dy = base.stars[star].y - base.center.y
+        group.stars[star].x =
+          group.center.x + Math.trunc((dx * cosine - dy * sine) / scale)
+        group.stars[star].y =
+          group.center.y + Math.trunc((dx * sine + dy * cosine) / scale)
+      }
     }
   }
 
@@ -193,6 +229,7 @@ export class PinballGame {
     if (this.explodeAt) this.retireBall()
     this.stageIndex++
     if (!this.finished) {
+      this.stage = structuredClone(this.map.stages[this.stageIndex])
       this.stageStartedAt = this.elapsed
       this.completed = 0
       this.lit.fill(0)
@@ -264,7 +301,8 @@ export class PinballGame {
     const stage = this.stage
     for (let index = 0; index < stage.groups.length; index++) {
       if (this.completed & (1 << index)) continue
-      const stars = stage.groups[index].stars
+      const group = stage.groups[index]
+      const stars = group.stars
       for (let star = 0; star < stars.length; star++) {
         if (
           this.lit[index] & (1 << star) ||
@@ -273,9 +311,11 @@ export class PinballGame {
           continue
         }
         this.lit[index] |= 1 << star
-        this.score += stage.value
+        const gold = direct && group.goldStar === star
+        const points = stage.value + (gold ? GOLD_BONUS : 0)
+        this.score += points
         if (direct) this.hits++
-        this.emit('star', stars[star], index, stage.value, delay)
+        this.emit(gold ? 'gold' : 'star', stars[star], index, points, delay)
       }
     }
     for (let index = 0; index < stage.groups.length; index++) {

@@ -6,12 +6,14 @@ function stage(
   endMs: number,
   value: number,
   bonus: number,
-  count: number
+  count: number,
+  goldStar?: number
 ): Stage {
   const groups = Array.from({ length: count }, (_, index) => {
-    const center = { x: 360, y: 746 - 120 * index }
+    const center = { x: 360, y: 746 - 140 * index }
     return {
       center,
+      goldStar,
       stars: [
         { x: 360, y: center.y + 40 },
         { x: 320, y: center.y },
@@ -24,23 +26,23 @@ function stage(
   return { endMs, value, bonus, groups, portals: [] }
 }
 
-function game(): PinballGame {
+function game(goldStar = 0): PinballGame {
   return new PinballGame({
     stages: [
       stage(14_000, 60, 100, 4),
-      stage(30_000, 80, 100, 5),
-      stage(50_000, 100, 150, 6),
+      stage(30_000, 40, 100, 5, goldStar),
+      stage(50_000, 60, 150, 6, goldStar),
     ],
   })
 }
 
 describe('Star Pinball', () => {
-  it('replays a perfect three-map run for exactly 8000 points, including overlapping shockwaves', () => {
+  it('awards 5800 for clearing every group and 8000 with all 11 direct gold hits', () => {
     const run = game()
     for (const count of [4, 5, 6]) {
       for (let index = 0; index < count; index++) {
         expect(run.act(direction(0))).toBe(true)
-        run.advance(run.elapsed + 100 + 120 * index)
+        run.advance(run.elapsed + 100 + 140 * index)
         expect(run.act({ x: 0, y: 0 })).toBe(true)
         run.advance(run.elapsed + 200)
       }
@@ -52,9 +54,46 @@ describe('Star Pinball', () => {
     restored.resume(run.movements, 50_000)
     expect(restored.score).toBe(8000)
     expect(restored.finished).toBe(true)
+    const bursts = game(1)
+    bursts.resume(run.movements, 50_000)
+    expect(bursts.score).toBe(5800)
+    expect(bursts.finished).toBe(true)
   })
 
-  it('lights the next constellation from the first shockwave without counting either twice', () => {
+  it('uses the same moving gold target when playing and resuming from the daily map', () => {
+    const map = game().map
+    map.stages[2].groups = [
+      {
+        center: { x: 344, y: 646 },
+        stars: [
+          { x: 404, y: 646 },
+          { x: 344, y: 706 },
+          { x: 284, y: 646 },
+          { x: 344, y: 586 },
+          { x: 304, y: 606 },
+        ],
+        spin: 30,
+        driftX: 16,
+        goldStar: 0,
+      },
+    ]
+    const run = new PinballGame(map)
+    run.advance(32_860)
+    expect(run.act(direction(0))).toBe(true)
+    run.advance(33_000)
+    expect(run.stage.groups[0].stars[0]).toEqual({ x: 360, y: 706 })
+    expect(run.act({ x: 0, y: 0 })).toBe(true)
+    expect(run.score).toBe(260)
+    expect(run.effects.filter((effect) => effect.kind === 'gold')).toHaveLength(
+      1
+    )
+    const resumed = new PinballGame(map)
+    resumed.resume(run.movements, 33_000)
+    expect(resumed.score).toBe(260)
+    expect(resumed.stage.groups).toEqual(run.stage.groups)
+  })
+
+  it('clears a gold star by shockwave without a direct bonus or repeat points', () => {
     const run = game()
     run.stage.groups = [
       {
@@ -69,6 +108,7 @@ describe('Star Pinball', () => {
       },
       {
         center: { x: 463, y: 646 },
+        goldStar: 0,
         stars: [
           { x: 462, y: 646 },
           { x: 468, y: 632 },

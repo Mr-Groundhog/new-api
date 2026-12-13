@@ -282,6 +282,10 @@ describe('Game Center', () => {
     const guide = await screen.findByRole('dialog')
     expect(guide).toHaveTextContent('Hit white stars to score')
     expect(guide).toHaveTextContent('Each star dims')
+    expect(guide).toHaveTextContent(
+      'hit gold stars directly for 200 extra points'
+    )
+    expect(guide).not.toHaveTextContent(/8,?000 points|11 gold stars/)
     expect(guide).toHaveTextContent('Drag to aim')
     await user.keyboard('{Escape}')
     expect(
