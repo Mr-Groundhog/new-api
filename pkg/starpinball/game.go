@@ -4,19 +4,22 @@ import (
 	"crypto/sha256"
 	"errors"
 	"math"
+	"math/rand/v2"
+	"slices"
 
 	"github.com/QuantumNous/new-api/pkg/gamecore"
 )
 
 const (
-	MaxScore   = 8000
-	DurationMS = 50_000
-	goldBonus  = 200
-	stepMS     = 20
-	units      = 200
-	width      = 720
-	height     = 900
-	ballRadius = 10
+	MaxScore    = 8000
+	DurationMS  = 30_000
+	directBonus = 40
+	goldBonus   = 200
+	stepMS      = 20
+	units       = 200
+	width       = 720
+	height      = 900
+	ballRadius  = 10
 )
 
 type Point struct {
@@ -33,11 +36,20 @@ type Constellation struct {
 }
 
 type Stage struct {
-	EndMS   int64           `json:"endMs"`
-	Value   int             `json:"value"`
-	Bonus   int             `json:"bonus"`
-	Groups  []Constellation `json:"groups"`
-	Portals []Point         `json:"portals"`
+	EndMS       int64           `json:"endMs"`
+	LimitMS     int64           `json:"limitMs,omitempty"`
+	Value       int             `json:"value"`
+	Bonus       int             `json:"bonus"`
+	DirectBonus int             `json:"directBonus,omitempty"`
+	Groups      []Constellation `json:"groups"`
+	Portals     []Point         `json:"portals"`
+}
+
+func (stage *Stage) deadline(startMS int64) int64 {
+	if stage.LimitMS == 0 {
+		return stage.EndMS
+	}
+	return startMS + stage.LimitMS
 }
 
 type Game struct {
@@ -46,10 +58,11 @@ type Game struct {
 
 func NewGame(gameDay string) *Game {
 	seed := sha256.Sum256([]byte(gameDay))
+	gold := rand.New(rand.NewChaCha8(seed))
 	game := &Game{Stages: [3]Stage{
-		{EndMS: 14_000, Value: 60, Bonus: 100, Portals: []Point{}},
-		{EndMS: 30_000, Value: 40, Bonus: 100, Portals: []Point{{88, 426}, {628, 295}}},
-		{EndMS: DurationMS, Value: 60, Bonus: 150, Portals: []Point{{72, 452}, {648, 135}, {648, 653}, {72, 267}}},
+		{EndMS: 8000, Value: 60, Bonus: 100, Portals: []Point{}},
+		{EndMS: 18_000, Value: 30, Bonus: 110, DirectBonus: directBonus, Portals: []Point{{88, 426}, {628, 295}}},
+		{EndMS: DurationMS, Value: 40, Bonus: 150, DirectBonus: directBonus, Portals: []Point{{72, 452}, {648, 135}, {648, 653}, {72, 267}}},
 	}}
 	layouts := [3][2][]Point{
 		{{{220, 196}, {364, 177}, {355, 554}, {499, 575}},
@@ -64,29 +77,37 @@ func NewGame(gameDay string) *Game {
 		{{-26, -62}, {39, -46}, {66, 7}, {8, 64}, {-60, 25}},
 		{{-52, -37}, {17, -64}, {59, -9}, {30, 58}, {-62, 26}},
 	}
+	var previousEndMS int64
 	for index := range game.Stages {
 		stage := &game.Stages[index]
+		stage.LimitMS = stage.EndMS - previousEndMS
+		previousEndMS = stage.EndMS
 		variant := seed[index]
 		shift := int64(seed[3+index]%55) - 27
-		for groupIndex, center := range layouts[index][variant%2] {
+		centers := layouts[index][variant%2]
+		var goldGroups []int
+		if index > 0 {
+			goldGroups = gold.Perm(len(centers))[:3]
+		}
+		for groupIndex, center := range centers {
 			center.Y += shift
 			if variant&2 != 0 {
 				center.X = width - center.X
 			}
 			group := Constellation{Center: center}
 			pattern := int(seed[6+index*6+groupIndex])
-			if index > 0 {
-				goldStar := pattern % len(group.Stars)
+			if slices.Contains(goldGroups, groupIndex) {
+				goldStar := gold.IntN(len(group.Stars))
 				group.GoldStar = &goldStar
-				if index == 2 {
-					group.Spin = int64(24 + pattern%9)
-					group.DriftX = 16
-				} else if groupIndex%2 == int(variant>>2&1) {
-					group.Spin = int64(14 + pattern%7)
-				}
-				if pattern&1 != 0 {
-					group.Spin = -group.Spin
-				}
+			}
+			if index == 2 {
+				group.Spin = int64(29 + pattern%9)
+				group.DriftX = 16
+			} else if group.GoldStar != nil {
+				group.Spin = int64(18 + pattern%7)
+			}
+			if pattern&1 != 0 {
+				group.Spin = -group.Spin
 			}
 			shape := shapes[pattern%len(shapes)]
 			if groupIndex > 0 {
@@ -174,9 +195,10 @@ type run struct {
 
 func (game *Game) Replay(movements []gamecore.Movement) (int, int64, error) {
 	play := run{game: game}
+	deadline := game.Stages[len(game.Stages)-1].EndMS
 	previous := int64(-1)
 	for _, move := range movements {
-		if move.ElapsedMS <= previous || move.ElapsedMS < 0 || move.ElapsedMS >= DurationMS || move.ElapsedMS%stepMS != 0 {
+		if move.ElapsedMS <= previous || move.ElapsedMS < 0 || move.ElapsedMS >= deadline || move.ElapsedMS%stepMS != 0 {
 			return 0, 0, errors.New("invalid pinball timestamp")
 		}
 		previous = move.ElapsedMS
@@ -185,8 +207,8 @@ func (game *Game) Replay(movements []gamecore.Movement) (int, int64, error) {
 			return 0, 0, errors.New("invalid pinball action")
 		}
 	}
-	play.advance(DurationMS)
-	return play.score, play.elapsed, nil
+	play.advance(deadline)
+	return min(play.score, MaxScore), play.elapsed, nil
 }
 
 func (play *run) act(move gamecore.Movement) bool {
@@ -204,7 +226,7 @@ func (play *run) act(move gamecore.Movement) bool {
 	}
 	play.position = Point{360 * units, 846 * units}
 	play.velocity = Point{int64(move.X), int64(move.Y)}
-	play.explodeAt = play.elapsed + 2400
+	play.explodeAt = min(play.elapsed+2400, play.game.Stages[play.stage].deadline(play.stageStart))
 	play.insideGate = false
 	play.hits = 0
 	return true
@@ -225,7 +247,7 @@ func (play *run) advance(until int64) {
 			}
 			play.fly(stage)
 		}
-		if play.explodeAt != 0 && (play.elapsed >= play.explodeAt || play.elapsed == stage.EndMS) {
+		if play.explodeAt != 0 && play.elapsed >= play.explodeAt {
 			play.explode()
 		}
 		play.checkStage()
@@ -234,7 +256,7 @@ func (play *run) advance(until int64) {
 
 func (play *run) checkStage() {
 	stage := &play.game.Stages[play.stage]
-	if play.cleared < len(stage.Groups) && play.elapsed < stage.EndMS {
+	if play.cleared < len(stage.Groups) && play.elapsed < stage.deadline(play.stageStart) {
 		return
 	}
 	if play.explodeAt != 0 {
@@ -314,6 +336,7 @@ func (play *run) illuminate(center Point, radius int64, direct bool) {
 			play.score += stage.Value
 			if direct {
 				play.hits++
+				play.score += stage.DirectBonus
 				if group.GoldStar != nil && *group.GoldStar == starIndex {
 					play.score += goldBonus
 				}

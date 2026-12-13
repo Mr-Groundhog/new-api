@@ -11,7 +11,7 @@ import { Crosshair, Gamepad2, Gem, Lightbulb } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
-import { GOLD_BONUS } from '@/features/star-pinball/game'
+import { DIRECT_BONUS, GOLD_BONUS } from '@/features/star-pinball/game'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
@@ -44,17 +44,16 @@ export function GameGuideDialog(props: GameGuideDialogProps) {
       'Treasure keeps appearing on every layer. The elevator opens for the final 5 seconds; be inside when the countdown ends to descend. Missing it costs one heart; with no hearts left, the run ends.'
     )
   } else if (props.gameKey === GAME_KEY_STAR_PINBALL) {
+    const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
     title = t('Star Pinball')
     objective = t(
       'Hit white stars to score. Each star dims on impact and fills one dot. Clear all five in a group for a bonus and a shockwave.'
     )
     tip = t(
-      'From map 2, hit gold stars directly for {{points}} extra points each. Bursts and shockwaves clear them without the bonus.',
+      'On maps 2 and 3, a direct hit adds {{points}} points per star and another {{gold}} for gold stars. Bursts and shockwaves do not earn these bonuses.',
       {
-        points: formatNumber(
-          GOLD_BONUS,
-          toIntlLocale(i18n.resolvedLanguage || i18n.language)
-        ),
+        points: formatNumber(DIRECT_BONUS, locale),
+        gold: formatNumber(GOLD_BONUS, locale),
       }
     )
     controls = t(

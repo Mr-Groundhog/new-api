@@ -17,11 +17,11 @@ func TestDailyMapIsSharedAndChangesAtMidnight(t *testing.T) {
 		assert.Len(t, stage.Portals, 2*index)
 		assert.Len(t, stage.Groups, 4+index)
 		rotating := 0
+		goldCount := 0
 		for _, group := range stage.Groups {
-			if index == 0 {
-				assert.Nil(t, group.GoldStar)
-			} else {
-				require.NotNil(t, group.GoldStar)
+			if group.GoldStar != nil {
+				goldCount++
+				assert.NotZero(t, group.Spin)
 				assert.GreaterOrEqual(t, *group.GoldStar, 0)
 				assert.Less(t, *group.GoldStar, len(group.Stars))
 			}
@@ -33,6 +33,7 @@ func TestDailyMapIsSharedAndChangesAtMidnight(t *testing.T) {
 				assert.True(t, star.X > 0 && star.X < 720 && star.Y > 0 && star.Y < 846)
 			}
 		}
+		assert.Equal(t, []int{0, 3, 3}[index], goldCount)
 		switch index {
 		case 0:
 			assert.Zero(t, rotating)
@@ -45,36 +46,83 @@ func TestDailyMapIsSharedAndChangesAtMidnight(t *testing.T) {
 	}
 }
 
-func TestFullClearNeedsDirectGoldHitsForEightThousand(t *testing.T) {
-	game := NewGame("2026-12-12")
+func fullClearTrace(game *Game, directHits, goldHits int) []gamecore.Movement {
 	var moves []gamecore.Movement
 	var elapsed int64
-	for stageIndex := range game.Stages {
-		for index := range game.Stages[stageIndex].Groups {
-			center := int64(746 - 140*index)
-			game.Stages[stageIndex].Groups[index] = Constellation{
-				Center: Point{360, center},
-				Stars:  [5]Point{{360, center + 40}, {320, center}, {400, center}, {332, center - 32}, {388, center - 32}},
+	for _, stage := range game.Stages {
+		for index := range stage.Groups {
+			group := &stage.Groups[index]
+			group.Spin, group.DriftX = 0, 0
+			if group.GoldStar != nil {
+				if goldHits > 0 {
+					*group.GoldStar = 0
+					goldHits--
+				} else {
+					*group.GoldStar = len(group.Stars) - 1
+				}
+			}
+			group.Center = Point{360, int64(746 - 140*index)}
+			for star := range group.Stars {
+				column := int64(400)
+				if star < directHits {
+					column = 360
+				}
+				group.Stars[star] = Point{column, group.Center.Y + int64(20-10*star)}
 			}
 			moves = append(moves, gamecore.Movement{ElapsedMS: elapsed, Y: -1000})
 			elapsed += int64(100 + 140*index)
-			moves = append(moves, gamecore.Movement{ElapsedMS: elapsed})
+			if directHits < 5 || index < len(stage.Groups)-1 {
+				moves = append(moves, gamecore.Movement{ElapsedMS: elapsed})
+			}
 			elapsed += 200
 		}
 	}
-	for goldStar, expected := range []int{8000, 5800} {
-		for _, stage := range game.Stages[1:] {
-			for index := range stage.Groups {
-				stage.Groups[index].GoldStar = &goldStar
-			}
-		}
-		score, finished, err := game.Replay(moves)
-		require.NoError(t, err)
-		assert.Equal(t, expected, score)
-		assert.Equal(t, elapsed-200, finished)
+	return moves
+}
+
+func TestFullClearRewardsDirectHitsOverBursts(t *testing.T) {
+	for _, scenario := range []struct {
+		name       string
+		directHits int
+		goldHits   int
+		expected   int
+	}{
+		{"bursts only", 0, 0, 5000},
+		{"two hits per group without gold", 2, 0, 5880},
+		{"two hits per group including one gold", 2, 1, 6080},
+		{"two hits per group including four gold", 2, 4, 6680},
+		{"two hits per group including all gold", 2, 6, 7080},
+		{"three hits per group including three gold", 3, 3, 6920},
+		{"four hits per group including all gold", 4, 6, 7960},
+		{"all direct hits stop at the score limit", 5, 6, 8000},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			game := NewGame("2026-12-12")
+			moves := fullClearTrace(game, scenario.directHits, scenario.goldHits)
+			score, finished, err := game.Replay(moves)
+			require.NoError(t, err)
+			assert.Equal(t, scenario.expected, score)
+			assert.Less(t, finished, int64(30_000))
+			_, _, err = game.Replay(append(moves, gamecore.Movement{ElapsedMS: finished + 200, Y: -1000}))
+			assert.Error(t, err)
+		})
 	}
-	_, _, err := game.Replay(append(moves, gamecore.Movement{ElapsedMS: elapsed, Y: -1000}))
+}
+
+func TestEarlyClearDoesNotExtendLaterMaps(t *testing.T) {
+	game := NewGame("2026-12-12")
+	game.Stages[0].Groups = game.Stages[0].Groups[:1]
+	moves := fullClearTrace(game, 2, 0)[:2]
+	score, elapsed, err := game.Replay(moves)
+	require.NoError(t, err)
+	assert.Equal(t, 400, score)
+	assert.Equal(t, int64(22_100), elapsed)
+	_, _, err = game.Replay(append(moves, gamecore.Movement{ElapsedMS: 22_100, Y: -1000}))
 	assert.Error(t, err)
+	score, elapsed, err = game.Replay(append(moves, gamecore.Movement{ElapsedMS: 10_000, Y: -1000}))
+	require.NoError(t, err)
+	assert.Equal(t, 740, score, "the second map bursts the ball at 10.1s, even after an early clear")
+	assert.Equal(t, int64(22_100), elapsed)
 }
 
 func TestMovingGoldStarUsesStageClockAndScoresOnce(t *testing.T) {
@@ -84,12 +132,22 @@ func TestMovingGoldStarUsesStageClockAndScoresOnce(t *testing.T) {
 		Center: Point{344, 646}, Stars: [5]Point{{404, 646}, {344, 706}, {284, 646}, {344, 586}, {304, 606}},
 		Spin: 30, DriftX: 16, GoldStar: &goldStar,
 	}}
-	moves := []gamecore.Movement{{ElapsedMS: 32_860, Y: -1000}, {ElapsedMS: 33_000}}
+	moves := []gamecore.Movement{{ElapsedMS: 20_860, Y: -1000}, {ElapsedMS: 21_000}}
 	for range 2 {
 		score, _, err := game.Replay(moves)
 		require.NoError(t, err)
-		assert.Equal(t, 260, score)
+		assert.Equal(t, 280, score)
 	}
+	for index, end := range []int64{14_000, 30_000, 50_000} {
+		game.Stages[index].EndMS = end
+		game.Stages[index].LimitMS = 0
+	}
+	game.Stages[2].Value = 60
+	game.Stages[2].DirectBonus = 0
+	moves = []gamecore.Movement{{ElapsedMS: 32_860, Y: -1000}, {ElapsedMS: 33_000}}
+	score, _, err := game.Replay(moves)
+	require.NoError(t, err)
+	assert.Equal(t, 260, score, "already started rounds keep the old scoring")
 }
 
 func TestRepeatedBlastAndChainOnlyAwardOnce(t *testing.T) {
@@ -104,7 +162,7 @@ func TestRepeatedBlastAndChainOnlyAwardOnce(t *testing.T) {
 	score, elapsed, err := game.Replay(trace)
 	require.NoError(t, err)
 	assert.Equal(t, 800, score)
-	assert.Equal(t, int64(50_000), elapsed)
+	assert.Equal(t, int64(30_000), elapsed)
 }
 
 func TestPinballPortalExitAndTimedBlast(t *testing.T) {
@@ -113,7 +171,7 @@ func TestPinballPortalExitAndTimedBlast(t *testing.T) {
 	game.Stages[0].Groups = []Constellation{{
 		Center: Point{120, 316}, Stars: [5]Point{{120, 316}, {159, 316}, {81, 316}, {120, 266}, {120, 366}},
 	}}
-	score, _, err := game.Replay([]gamecore.Movement{{ElapsedMS: 13_900, Y: -1000}})
+	score, _, err := game.Replay([]gamecore.Movement{{ElapsedMS: 7900, Y: -1000}})
 	require.NoError(t, err)
 	assert.Equal(t, 400, score)
 }
@@ -124,7 +182,7 @@ func TestPinballRejectsInvalidActions(t *testing.T) {
 		"non-finite":         {{X: math.NaN(), Y: -1000}},
 		"bad direction":      {{X: 0, Y: 1000}},
 		"off tick":           {{ElapsedMS: 25, Y: -1000}},
-		"after deadline":     {{ElapsedMS: 50_000, Y: -1000}},
+		"after deadline":     {{ElapsedMS: 30_000, Y: -1000}},
 		"burst without ball": {{}},
 		"same tick":          {{Y: -1000}, {}},
 		"second ball":        {{Y: -1000}, {ElapsedMS: 80, Y: -1000}},

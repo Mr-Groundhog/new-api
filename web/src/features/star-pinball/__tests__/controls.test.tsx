@@ -50,7 +50,8 @@ function activeRound(): GameStatus<StarMap> {
     game: {
       stages: [
         {
-          endMs: 50_000,
+          endMs: 8000,
+          limitMs: 8000,
           value: 60,
           bonus: 100,
           portals: [],
@@ -177,13 +178,9 @@ describe('Star Pinball controls', () => {
       })
     renderGame()
     const start = await screen.findByRole('button', { name: 'Start game' })
-    expect(
-      screen.getByText('50 seconds · 3 star maps · Once daily')
-    ).toBeVisible()
+    expect(screen.queryByText(/Map timers:/)).not.toBeInTheDocument()
     expect(screen.getByText(/Dim stars are already cleared/)).toBeVisible()
-    expect(
-      screen.getByText(/hit gold stars directly for 200 extra points/)
-    ).toBeVisible()
+    expect(screen.getByText(/direct hit adds 40 points/)).toBeVisible()
     expect(startGame).not.toHaveBeenCalled()
     fireEvent.click(start)
     await screen.findByRole('button', {
@@ -201,6 +198,7 @@ describe('Star Pinball controls', () => {
     fireEvent.pointerMove(board, { clientX: 160, clientY: 100 })
     fireEvent.pointerUp(board, { clientX: 160, clientY: 100 })
     frame(200)
+    expect(screen.getByText('8s')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Burst now' })).toBeEnabled()
     fireEvent.pointerDown(board, { clientX: 20, clientY: 320 })
     fireEvent.pointerUp(board, { clientX: 20, clientY: 320 })
@@ -211,8 +209,8 @@ describe('Star Pinball controls', () => {
     ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Exit fullscreen' }))
     expect(screen.getByRole('button', { name: 'Fullscreen' })).toBeVisible()
-    frame(50_000)
-    frame(50_800)
+    frame(8000)
+    frame(8800)
     const trace = [
       { elapsed_ms: 0, x: 0, y: -1000 },
       { elapsed_ms: 200, x: 0, y: 0 },
@@ -233,10 +231,14 @@ describe('Star Pinball controls', () => {
   })
 
   it('resumes from the server clock and uses the arrow keys and Space without repeating shots', async () => {
-    vi.mocked(getGameStatus).mockResolvedValue({
-      ...activeRound(),
-      server_time: 11_000,
+    const view = activeRound()
+    if (!view.game) throw new Error('Missing star map')
+    view.game.stages.push({
+      ...view.game.stages[0],
+      endMs: 18_000,
+      limitMs: 10_000,
     })
+    vi.mocked(getGameStatus).mockResolvedValue({ ...view, server_time: 11_000 })
     renderGame()
     await screen.findByRole('button', {
       name: 'Drag to aim · Release to launch',
@@ -246,6 +248,8 @@ describe('Star Pinball controls', () => {
     fireEvent.keyDown(board, { key: 'ArrowRight' })
     fireEvent.keyDown(board, { key: ' ' })
     frame(80)
+    expect(screen.getByText('8s')).toBeVisible()
+    expect(screen.getByTitle('Space Rift')).toBeVisible()
     fireEvent.keyDown(board, { key: ' ', repeat: true })
     expect(screen.getByRole('button', { name: 'Burst now' })).toBeEnabled()
     fireEvent.keyDown(board, { key: ' ' })

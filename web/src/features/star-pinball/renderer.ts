@@ -1,10 +1,10 @@
 import { type StarAudio, StarEffects } from './effects'
 import {
   BALL_RADIUS,
-  DURATION_MS,
   HEIGHT,
   ORIGIN,
   TICK,
+  WARNING_SECONDS,
   WIDTH,
   direction,
   type PinballGame,
@@ -22,7 +22,7 @@ export class StarRenderer {
   private quality = 2
   private samples = 0
   private sampledAt = 0
-  private lastSecond = DURATION_MS / 1000
+  private lastSecond = 0
 
   constructor(context: CanvasRenderingContext2D) {
     this.ctx = context
@@ -275,13 +275,9 @@ export class StarRenderer {
       this.sampledAt = time
       this.samples = 0
     }
-    const seconds = Math.ceil((DURATION_MS - time) / 1000)
-    if (
-      seconds !== this.lastSecond &&
-      seconds <= 5 &&
-      seconds > 0 &&
-      !game.finished
-    ) {
+    const seconds = game.secondsLeft
+    const warning = seconds > 0 && seconds <= WARNING_SECONDS
+    if (warning && seconds !== this.lastSecond) {
       audio.tick()
     }
     this.lastSecond = seconds
@@ -300,14 +296,14 @@ export class StarRenderer {
     this.effects.draw(ctx, this.sky, time, this.quality, reduced, chainLabel)
     ctx.restore()
     if (!game.finished) {
-      const duration = game.stage.endMs - game.stageStartedAt
-      const remaining = Math.max(0, game.stage.endMs - time)
+      const duration = game.stageEndMs - game.stageStartedAt
+      const remaining = Math.max(0, game.stageEndMs - time)
       ctx.fillStyle = '#ffffff22'
       ctx.fillRect(15, 14, WIDTH - 30, 6)
-      ctx.fillStyle = remaining <= 3000 ? '#ff917d' : PALETTES[stage][0]
+      ctx.fillStyle = warning ? '#ff917d' : PALETTES[stage][0]
       ctx.fillRect(15, 14, ((WIDTH - 30) * remaining) / duration, 6)
     }
-    if (seconds <= 5) {
+    if (warning) {
       ctx.strokeStyle = '#ff677caa'
       ctx.lineWidth = 9 + Math.sin(clock / 150) * 4
       ctx.strokeRect(0, 0, WIDTH, HEIGHT)

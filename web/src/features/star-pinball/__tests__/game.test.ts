@@ -2,62 +2,148 @@ import { describe, expect, it } from 'vitest'
 
 import { PinballGame, aimAt, direction, type Stage } from '../game'
 
-function stage(
-  endMs: number,
-  value: number,
-  bonus: number,
+function groups(
   count: number,
-  goldStar?: number
-): Stage {
-  const groups = Array.from({ length: count }, (_, index) => {
+  goldCount: number,
+  directHits: number
+): Stage['groups'] {
+  return Array.from({ length: count }, (_, index) => {
     const center = { x: 360, y: 746 - 140 * index }
     return {
       center,
-      goldStar,
-      stars: [
-        { x: 360, y: center.y + 40 },
-        { x: 320, y: center.y },
-        { x: 400, y: center.y },
-        { x: 332, y: center.y - 32 },
-        { x: 388, y: center.y - 32 },
-      ],
+      goldStar: index < goldCount ? 0 : undefined,
+      stars: Array.from({ length: 5 }, (_, star) => ({
+        x: star < directHits ? 360 : 400,
+        y: center.y + 20 - 10 * star,
+      })),
     }
   })
-  return { endMs, value, bonus, groups, portals: [] }
 }
 
-function game(goldStar = 0): PinballGame {
+function game(directHits = 2): PinballGame {
   return new PinballGame({
     stages: [
-      stage(14_000, 60, 100, 4),
-      stage(30_000, 40, 100, 5, goldStar),
-      stage(50_000, 60, 150, 6, goldStar),
+      {
+        endMs: 8000,
+        limitMs: 8000,
+        value: 60,
+        bonus: 100,
+        groups: groups(4, 0, directHits),
+        portals: [],
+      },
+      {
+        endMs: 18_000,
+        limitMs: 10_000,
+        value: 30,
+        bonus: 110,
+        directBonus: 40,
+        groups: groups(5, 3, directHits),
+        portals: [],
+      },
+      {
+        endMs: 30_000,
+        limitMs: 12_000,
+        value: 40,
+        bonus: 150,
+        directBonus: 40,
+        groups: groups(6, 3, directHits),
+        portals: [],
+      },
     ],
   })
 }
 
 describe('Star Pinball', () => {
-  it('awards 5800 for clearing every group and 8000 with all 11 direct gold hits', () => {
-    const run = game()
+  it.each([
+    [0, 5000],
+    [2, 7080],
+    [3, 7520],
+    [4, 7960],
+    [5, 8000],
+  ])('scores %i hits per group at %i on a full clear', (hits, score) => {
+    const run = game(hits)
     for (const count of [4, 5, 6]) {
       for (let index = 0; index < count; index++) {
         expect(run.act(direction(0))).toBe(true)
         run.advance(run.elapsed + 100 + 140 * index)
-        expect(run.act({ x: 0, y: 0 })).toBe(true)
+        if (run.explodeAt) expect(run.act({ x: 0, y: 0 })).toBe(true)
         run.advance(run.elapsed + 200)
       }
     }
     expect(run.finished).toBe(true)
-    expect(run.score).toBe(8000)
+    expect(run.score).toBe(score)
+    expect(run.effects.reduce((sum, event) => sum + event.points, 0)).toBe(
+      score
+    )
     expect(run.act(direction(0))).toBe(false)
-    const restored = game()
-    restored.resume(run.movements, 50_000)
-    expect(restored.score).toBe(8000)
+    const restored = game(hits)
+    restored.resume(run.movements, 30_000)
+    expect(restored.score).toBe(score)
+    expect(restored.elapsed).toBe(run.elapsed)
     expect(restored.finished).toBe(true)
-    const bursts = game(1)
-    bursts.resume(run.movements, 50_000)
-    expect(bursts.score).toBe(5800)
-    expect(bursts.finished).toBe(true)
+  })
+
+  it('discards spare time on an early clear and bursts at the new deadline after resume', () => {
+    const map = game().map
+    map.stages[0].groups = groups(1, 0, 2)
+    map.stages[1].groups = groups(5, 0, 2)
+    const run = new PinballGame(map)
+    expect(run.secondsLeft).toBe(8)
+    run.act(direction(0))
+    run.advance(100)
+    run.act({ x: 0, y: 0 })
+    expect(run.score).toBe(400)
+    expect(run.secondsLeft).toBe(10)
+    run.advance(10_000)
+    expect(run.secondsLeft).toBe(1)
+    run.act(direction(0))
+    const restored = new PinballGame(map)
+    restored.resume(run.movements, 10_100)
+    expect(restored.score).toBe(740)
+    expect(restored.explodeAt).toBe(0)
+    expect(restored.secondsLeft).toBe(12)
+    restored.advance(22_100)
+    expect(restored.finished).toBe(true)
+    expect(restored.secondsLeft).toBe(0)
+    expect(restored.act(direction(0))).toBe(false)
+  })
+
+  it('keeps the original deadlines and gold bonus for a saved 50-second round', () => {
+    const run = new PinballGame({
+      stages: [
+        {
+          endMs: 14_000,
+          value: 60,
+          bonus: 100,
+          groups: groups(1, 0, 2),
+          portals: [],
+        },
+        {
+          endMs: 30_000,
+          value: 40,
+          bonus: 100,
+          groups: groups(5, 5, 2),
+          portals: [],
+        },
+        {
+          endMs: 50_000,
+          value: 60,
+          bonus: 150,
+          groups: groups(6, 6, 1),
+          portals: [],
+        },
+      ],
+    })
+    run.resume(
+      [
+        { elapsed_ms: 0, x: 0, y: -1000 },
+        { elapsed_ms: 100, x: 0, y: 0 },
+        { elapsed_ms: 32_900, x: 0, y: -1000 },
+      ],
+      33_000
+    )
+    expect(run.secondsLeft).toBe(17)
+    expect(run.score).toBe(660)
   })
 
   it('uses the same moving gold target when playing and resuming from the daily map', () => {
@@ -78,18 +164,18 @@ describe('Star Pinball', () => {
       },
     ]
     const run = new PinballGame(map)
-    run.advance(32_860)
+    run.advance(20_860)
     expect(run.act(direction(0))).toBe(true)
-    run.advance(33_000)
+    run.advance(21_000)
     expect(run.stage.groups[0].stars[0]).toEqual({ x: 360, y: 706 })
     expect(run.act({ x: 0, y: 0 })).toBe(true)
-    expect(run.score).toBe(260)
+    expect(run.score).toBe(280)
     expect(run.effects.filter((effect) => effect.kind === 'gold')).toHaveLength(
       1
     )
     const resumed = new PinballGame(map)
-    resumed.resume(run.movements, 33_000)
-    expect(resumed.score).toBe(260)
+    resumed.resume(run.movements, 21_000)
+    expect(resumed.score).toBe(280)
     expect(resumed.stage.groups).toEqual(run.stage.groups)
   })
 
@@ -159,11 +245,11 @@ describe('Star Pinball', () => {
         ],
       },
     ]
-    run.advance(13_900)
+    run.advance(7900)
     run.act(direction(0))
-    run.advance(13_980)
+    run.advance(7980)
     expect(run.ball()).toEqual({ x: 120, y: 341 })
-    run.advance(14_000)
+    run.advance(8000)
     expect(run.score).toBe(400)
     expect(run.stageIndex).toBe(1)
     expect(run.explodeAt).toBe(0)
@@ -192,7 +278,7 @@ describe('Star Pinball', () => {
     )
     expect(run.movements).toHaveLength(1)
     expect(run.finished).toBe(true)
-    expect(run.elapsed).toBe(50_000)
+    expect(run.elapsed).toBe(30_000)
   })
 
   it('aims symmetrically with the same upward speed on either side', () => {

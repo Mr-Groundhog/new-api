@@ -176,7 +176,11 @@ export function GameCenter() {
                         gameKey={game.key}
                         title={game.title}
                         tagline={game.tagline}
-                        duration={t('50 seconds')}
+                        duration={
+                          game.key === GAME_KEY_STAR_PINBALL
+                            ? t('Up to 30 seconds')
+                            : t('50 seconds')
+                        }
                         mechanic={game.mechanic}
                         state={getGameCardState(status.data, game.key)}
                         onAction={() => openGame(game.key)}

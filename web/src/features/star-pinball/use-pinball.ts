@@ -19,13 +19,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { StarAudio } from './effects'
-import {
-  DURATION_MS,
-  MAX_AIM,
-  PinballGame,
-  direction,
-  type StarMap,
-} from './game'
+import { MAX_AIM, PinballGame, direction, type StarMap } from './game'
 import { StarRenderer } from './renderer'
 
 type Input = 'launch' | 'burst' | 'toggle'
@@ -37,7 +31,7 @@ type Snapshot = {
   finished: boolean
 }
 const initial: Snapshot = {
-  seconds: 50,
+  seconds: 8,
   score: 0,
   stage: 0,
   flying: false,
@@ -170,7 +164,7 @@ export function usePinball() {
       const time = now - epoch
       game.advance(time)
       if (game.finished && !finishedAt) finishedAt = now
-      const seconds = Math.max(0, Math.ceil((DURATION_MS - time) / 1000))
+      const seconds = game.secondsLeft
       const flying = game.explodeAt !== 0
       if (
         !previous ||

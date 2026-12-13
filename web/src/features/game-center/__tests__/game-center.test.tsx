@@ -229,6 +229,8 @@ describe('Game Center', () => {
     apiMocks.getGameStatus.mockResolvedValue(status(null))
     renderGameCenter()
     const games = await screen.findByRole('list', { name: 'Game Center' })
+    expect(within(games).getByText('Up to 30 seconds')).toBeVisible()
+    expect(within(games).getAllByText('50 seconds')).toHaveLength(2)
     expect(games).toHaveClass(
       'grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))]'
     )
@@ -282,9 +284,9 @@ describe('Game Center', () => {
     const guide = await screen.findByRole('dialog')
     expect(guide).toHaveTextContent('Hit white stars to score')
     expect(guide).toHaveTextContent('Each star dims')
-    expect(guide).toHaveTextContent(
-      'hit gold stars directly for 200 extra points'
-    )
+    expect(guide).not.toHaveTextContent('Map timers:')
+    expect(guide).toHaveTextContent('direct hit adds 40 points')
+    expect(guide).toHaveTextContent('another 200 for gold stars')
     expect(guide).not.toHaveTextContent(/8,?000 points|11 gold stars/)
     expect(guide).toHaveTextContent('Drag to aim')
     await user.keyboard('{Escape}')

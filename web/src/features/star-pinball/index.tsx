@@ -23,7 +23,14 @@ import { cn } from '@/lib/utils'
 
 import '@/styles/star-pinball.css'
 
-import { GOLD_BONUS, HEIGHT, WIDTH, aimAt } from './game'
+import {
+  DIRECT_BONUS,
+  GOLD_BONUS,
+  HEIGHT,
+  WARNING_SECONDS,
+  WIDTH,
+  aimAt,
+} from './game'
 import { usePinball } from './use-pinball'
 
 function PinballOverlay({ game }: { game: ReturnType<typeof usePinball> }) {
@@ -94,9 +101,6 @@ function PinballOverlay({ game }: { game: ReturnType<typeof usePinball> }) {
       <h3 className='text-2xl font-black tracking-tight @sm:text-3xl'>
         {t('Star Pinball')}
       </h3>
-      <p className='font-bold text-cyan-200'>
-        {t('50 seconds · 3 star maps · Once daily')}
-      </p>
       <p>
         {t(
           'Drag to aim, release to launch and tap again to burst. Or use the left and right arrows and Space.'
@@ -109,8 +113,11 @@ function PinballOverlay({ game }: { game: ReturnType<typeof usePinball> }) {
       </p>
       <p className='font-medium text-amber-200'>
         {t(
-          'From map 2, hit gold stars directly for {{points}} extra points each. Bursts and shockwaves clear them without the bonus.',
-          { points: formatNumber(GOLD_BONUS, locale) }
+          'On maps 2 and 3, a direct hit adds {{points}} points per star and another {{gold}} for gold stars. Bursts and shockwaves do not earn these bonuses.',
+          {
+            points: formatNumber(DIRECT_BONUS, locale),
+            gold: formatNumber(GOLD_BONUS, locale),
+          }
         )}
       </p>
       <Button
@@ -215,7 +222,7 @@ export function StarPinball() {
           <span
             className={cn(
               'flex items-center gap-1',
-              snapshot.seconds <= 5 && 'text-rose-300'
+              snapshot.seconds <= WARNING_SECONDS && 'text-rose-300'
             )}
           >
             <Clock3 className='size-4' aria-hidden />

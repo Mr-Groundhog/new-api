@@ -4,8 +4,9 @@ export const WIDTH = 720
 export const HEIGHT = 900
 export const ORIGIN = { x: 360, y: 846 }
 export const MAX_SCORE = 8000
+export const DIRECT_BONUS = 40
 export const GOLD_BONUS = 200
-export const DURATION_MS = 50_000
+export const WARNING_SECONDS = 3
 export const TICK = 20
 export const BALL_RADIUS = 10
 export const MAX_AIM = 960
@@ -21,8 +22,10 @@ type Constellation = {
 }
 export type Stage = {
   endMs: number
+  limitMs?: number
   value: number
   bonus: number
+  directBonus?: number
   groups: Constellation[]
   portals: Point[]
 }
@@ -91,6 +94,17 @@ export class PinballGame {
     return this.stageIndex === this.map.stages.length
   }
 
+  get stageEndMs(): number {
+    return this.stage.limitMs
+      ? this.stageStartedAt + this.stage.limitMs
+      : this.stage.endMs
+  }
+
+  get secondsLeft(): number {
+    if (this.finished) return 0
+    return Math.ceil((this.stageEndMs - this.elapsed) / 1000)
+  }
+
   get radius(): number {
     return [48, 72, 100][Math.min(this.hits, 2)]
   }
@@ -124,7 +138,7 @@ export class PinballGame {
       this.position = { x: ORIGIN.x * UNITS, y: ORIGIN.y * UNITS }
       this.previous = { ...this.position }
       this.velocity = { x: input.x, y: input.y }
-      this.explodeAt = this.elapsed + 2400
+      this.explodeAt = Math.min(this.elapsed + 2400, this.stageEndMs)
       this.insideGate = false
       this.hits = 0
       this.chain = 0
@@ -167,10 +181,7 @@ export class PinballGame {
         ) {
           this.fly(stage)
         }
-        if (
-          this.explodeAt &&
-          (this.elapsed >= this.explodeAt || this.elapsed === stage.endMs)
-        ) {
+        if (this.explodeAt && this.elapsed >= this.explodeAt) {
           this.explode()
         }
       }
@@ -222,7 +233,7 @@ export class PinballGame {
   private checkStage(): void {
     if (
       this.cleared < this.stage.groups.length &&
-      this.elapsed < this.stage.endMs
+      this.elapsed < this.stageEndMs
     ) {
       return
     }
@@ -292,6 +303,12 @@ export class PinballGame {
     this.illuminate(position, 25, true)
   }
 
+  private award(points: number): number {
+    const earned = Math.min(points, MAX_SCORE - this.score)
+    this.score += earned
+    return earned
+  }
+
   private illuminate(
     center: Point,
     radius: number,
@@ -312,8 +329,11 @@ export class PinballGame {
         }
         this.lit[index] |= 1 << star
         const gold = direct && group.goldStar === star
-        const points = stage.value + (gold ? GOLD_BONUS : 0)
-        this.score += points
+        const points = this.award(
+          stage.value +
+            (direct ? (stage.directBonus ?? 0) : 0) +
+            (gold ? GOLD_BONUS : 0)
+        )
         if (direct) this.hits++
         this.emit(gold ? 'gold' : 'star', stars[star], index, points, delay)
       }
@@ -322,9 +342,9 @@ export class PinballGame {
       if (this.completed & (1 << index) || this.lit[index] !== 31) continue
       this.completed |= 1 << index
       this.cleared++
-      this.score += stage.bonus
+      const bonus = this.award(stage.bonus)
       const origin = stage.groups[index].center
-      this.emit('chain', origin, ++this.chain, stage.bonus, delay)
+      this.emit('chain', origin, ++this.chain, bonus, delay)
       this.illuminate(
         { x: origin.x * UNITS, y: origin.y * UNITS },
         85,
