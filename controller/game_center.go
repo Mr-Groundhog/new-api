@@ -72,7 +72,7 @@ func SettleGame(c *gin.Context) {
 	}
 	view, err := model.SettleGameRound(c.GetInt("id"), body.RoundId, body.Movements, time.Now())
 	if err != nil {
-		if errors.Is(err, model.ErrGameInput) || errors.Is(err, model.ErrGameNotFound) || errors.Is(err, model.ErrGameNotFinished) {
+		if errors.Is(err, model.ErrGameInput) || errors.Is(err, model.ErrGameNotFound) || errors.Is(err, model.ErrGameNotFinished) || errors.Is(err, model.ErrGameExpired) {
 			common.ApiError(c, err)
 			return
 		}

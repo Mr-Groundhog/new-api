@@ -7815,6 +7815,7 @@
     "The game has not finished yet": "The game has not finished yet",
     "The game service is unavailable. Update and restart the backend, then retry.": "The game service is unavailable. Update and restart the backend, then retry.",
     "The game service returned an invalid response. Please retry.": "The game service returned an invalid response. Please retry.",
+    "The game settlement window has expired; this round can no longer earn rewards": "The game settlement window has expired; this round can no longer earn rewards",
     "The gateway rejected this plugin": "The gateway rejected this plugin",
     "The guide must start with a level-1 heading": "The guide must start with a level-1 heading",
     "The imported file has too many lines": "The imported file has too many lines",

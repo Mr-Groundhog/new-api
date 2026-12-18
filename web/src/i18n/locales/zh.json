@@ -7815,6 +7815,7 @@
     "The game has not finished yet": "游戏尚未结束，请完成本局后再结算",
     "The game service is unavailable. Update and restart the backend, then retry.": "游戏服务尚未就绪，请更新并重启后端后重试。",
     "The game service returned an invalid response. Please retry.": "游戏服务返回异常，请重试。",
+    "The game settlement window has expired; this round can no longer earn rewards": "本局结算已超时，无法领取奖励",
     "The gateway rejected this plugin": "网关拒绝了该插件",
     "The guide must start with a level-1 heading": "使用说明必须以一级标题开头",
     "The imported file has too many lines": "导入文件行数过多",

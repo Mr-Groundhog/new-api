@@ -2,6 +2,7 @@ package model
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -29,7 +30,8 @@ const (
 	CoinCapturePlaying = GamePlaying
 	CoinCaptureSettled = GameSettled
 
-	maxGameMovements = vaultdive.MaxMovements
+	maxGameMovements             = vaultdive.MaxMovements
+	starPinballSettlementGraceMS = 15_000
 )
 
 var (
@@ -37,6 +39,7 @@ var (
 	ErrGameConflict        = common.NewMessage("Game state changed; please retry")
 	ErrGameInput           = common.NewMessage("Invalid game movement")
 	ErrGameNotFinished     = common.NewMessage("The game has not finished yet")
+	ErrGameExpired         = common.NewMessage("The game settlement window has expired; this round can no longer earn rewards")
 	ErrGameAlreadySelected = common.NewMessage("You already chose a game today. Come back tomorrow.")
 
 	ErrCoinCaptureNotFound    = ErrGameNotFound
@@ -56,6 +59,7 @@ type GameRound struct {
 	DisplayName string `json:"display_name" gorm:"type:varchar(128);not null"`                                                                          // Public display name snapshot; fallback usernames are masked.
 	Status      int    `json:"status" gorm:"not null;index:idx_coin_capture_pending,priority:1;index:idx_coin_capture_ranking,priority:1"`              // 1 while playing, 2 after an atomic and idempotent settlement.
 	State       string `json:"-" gorm:"type:text;not null"`                                                                                             // Server-generated initial state for the selected game; cleared after settlement.
+	ReplayData  string `json:"-" gorm:"type:text"`                                                                                                      // Versioned Star Pinball replay JSON containing the original map, accepted actions, score and completion time; empty for older rounds and other games, never exposed in public responses.
 	Score       int    `json:"score" gorm:"not null;index:idx_coin_capture_ranking,priority:2"`                                                         // Server-calculated final score, bounded by the selected game's maximum.
 	RewardCents int    `json:"reward_cents" gorm:"not null"`                                                                                            // floor(Score/10), the base quota value credited for the daily attempt.
 	Quota       int    `json:"quota" gorm:"type:bigint;not null"`                                                                                       // Actual internal quota credited, converted with the top-up quota helper.
@@ -68,6 +72,14 @@ type GameRound struct {
 }
 
 func (GameRound) TableName() string { return "coin_capture_rounds" }
+
+type StarPinballReplay struct {
+	Version      int                 `json:"version"`
+	InitialState json.RawMessage     `json:"initial_state"`
+	Movements    []gamecore.Movement `json:"movements"`
+	Score        int                 `json:"score"`
+	ElapsedMS    int64               `json:"elapsed_ms"`
+}
 
 type GameView struct {
 	Round        *GameRound `json:"round"`
@@ -113,14 +125,14 @@ func isAvailableGame(gameKey string) bool {
 	}
 }
 
-func newGameState(gameKey, gameDay string) (any, error) {
+func newGameState(gameKey, seedKey string) (any, error) {
 	switch normalizedGameKey(gameKey) {
 	case GameKeyCoinCapture:
 		return coincapture.NewGame(), nil
 	case GameKeyVaultDive:
 		return vaultdive.NewGame(), nil
 	case GameKeyStarPinball:
-		return starpinball.NewGame(gameDay), nil
+		return starpinball.NewGame(seedKey), nil
 	default:
 		return nil, ErrGameNotFound
 	}
@@ -255,7 +267,8 @@ func StartGameRound(userId int, gameKey string, now time.Time) (*GameView, error
 		}
 	}
 	gameDay := now.In(shanghaiLocation).Format("2006-01-02")
-	state, err := newGameState(gameKey, gameDay)
+	roundID := rand.Text()
+	state, err := newGameState(gameKey, roundID)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +277,7 @@ func StartGameRound(userId int, gameKey string, now time.Time) (*GameView, error
 		return nil, err
 	}
 	round := GameRound{
-		RoundId: rand.Text(), UserId: userId, GameDay: gameDay,
+		RoundId: roundID, UserId: userId, GameDay: gameDay,
 		GameKey: gameKey, DisplayName: name, Status: GamePlaying, State: string(encodedState),
 		StartedAt: now.UnixMilli(), LastInputAt: now.UnixMilli(),
 	}
@@ -318,8 +331,12 @@ func SettleGameRound(userId int, roundId string, movements []gamecore.Movement, 
 		if err != nil {
 			return err
 		}
-		if elapsedMS <= 0 || now.UnixMilli()-round.StartedAt < elapsedMS {
+		realElapsedMS := now.UnixMilli() - round.StartedAt
+		if elapsedMS <= 0 || realElapsedMS < elapsedMS {
 			return ErrGameNotFinished
+		}
+		if round.GameKey == GameKeyStarPinball && realElapsedMS > elapsedMS+starPinballSettlementGraceMS {
+			return ErrGameExpired
 		}
 		maxScore := coincapture.MaxScore
 		switch round.GameKey {
@@ -330,6 +347,16 @@ func SettleGameRound(userId int, roundId string, movements []gamecore.Movement, 
 		}
 		if score < 0 || score > maxScore {
 			return ErrGameInput
+		}
+		if round.GameKey == GameKeyStarPinball {
+			replay, err := common.Marshal(StarPinballReplay{
+				Version: 1, InitialState: json.RawMessage(round.State), Movements: append([]gamecore.Movement{}, movements...),
+				Score: score, ElapsedMS: elapsedMS,
+			})
+			if err != nil {
+				return err
+			}
+			round.ReplayData = string(replay)
 		}
 		round.Score = score
 		round.RewardCents = score / 10
@@ -348,7 +375,7 @@ func SettleGameRound(userId int, roundId string, movements []gamecore.Movement, 
 		}
 		update := tx.Model(&GameRound{}).Where("id = ? AND revision = ? AND status = ?", round.Id, round.Revision, GamePlaying).
 			Updates(map[string]any{
-				"state": round.State, "score": round.Score, "reward_cents": round.RewardCents,
+				"state": round.State, "replay_data": round.ReplayData, "score": round.Score, "reward_cents": round.RewardCents,
 				"quota": round.Quota, "status": round.Status, "settled_at": round.SettledAt,
 				"sequence": round.Sequence, "last_input_at": round.LastInputAt, "revision": round.Revision + 1,
 			})

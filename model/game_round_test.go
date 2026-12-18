@@ -1,7 +1,9 @@
 package model
 
 import (
+	"fmt"
 	"math"
+	"os"
 	"testing"
 	"time"
 
@@ -9,9 +11,37 @@ import (
 	"github.com/QuantumNous/new-api/pkg/gamecore"
 	"github.com/QuantumNous/new-api/pkg/starpinball"
 	"github.com/QuantumNous/new-api/pkg/vaultdive"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+	"gorm.io/gorm/schema"
 )
+
+type gameRoundBeforeReplay struct {
+	Id          int    `gorm:"primaryKey;autoIncrement"`                                                                                // Database-generated primary key.
+	RoundId     string `gorm:"type:varchar(32);not null;uniqueIndex"`                                                                   // Public round identifier, unique across rounds.
+	UserId      int    `gorm:"not null;uniqueIndex:ux_coin_capture_user_day"`                                                           // Player identifier in the daily attempt constraint.
+	GameDay     string `gorm:"type:varchar(10);not null;uniqueIndex:ux_coin_capture_user_day;index:idx_game_round_game_day,priority:2"` // Shanghai date of the reserved attempt.
+	GameKey     string `gorm:"type:varchar(32);not null;default:coin_capture;index:idx_game_round_game_day,priority:1"`                 // Selected game or the legacy default.
+	DisplayName string `gorm:"type:varchar(128);not null"`                                                                              // Player display name snapshot.
+	Status      int    `gorm:"not null;index:idx_coin_capture_pending,priority:1;index:idx_coin_capture_ranking,priority:1"`            // Playing or settled state.
+	State       string `gorm:"type:text;not null"`                                                                                      // Initial game state retained until settlement.
+	Score       int    `gorm:"not null;index:idx_coin_capture_ranking,priority:2"`                                                      // Authoritative final score.
+	RewardCents int    `gorm:"not null"`                                                                                                // Reward amount in cents.
+	Quota       int    `gorm:"type:bigint;not null"`                                                                                    // Internal quota credited by settlement.
+	TopUpId     int    `gorm:"not null"`                                                                                                // Legacy payment-order reference.
+	StartedAt   int64  `gorm:"bigint;not null;index:idx_coin_capture_pending,priority:2"`                                               // Server start time in Unix milliseconds.
+	SettledAt   int64  `gorm:"bigint;not null"`                                                                                         // Server settlement time in Unix milliseconds.
+	Sequence    int64  `gorm:"bigint;not null"`                                                                                         // Accepted action count.
+	Revision    int64  `gorm:"bigint;not null"`                                                                                         // Compare-and-swap revision.
+	LastInputAt int64  `gorm:"bigint;not null"`                                                                                         // Legacy last-sync timestamp.
+}
+
+func (gameRoundBeforeReplay) TableName() string { return "coin_capture_rounds" }
 
 func createGameTestUser(t *testing.T) User {
 	t.Helper()
@@ -72,8 +102,183 @@ func TestGameRoundUsesOneDailyAttemptAcrossGames(t *testing.T) {
 	assert.Equal(t, int64(1), count)
 }
 
-func TestStarPinballSettlesDailyMapOnce(t *testing.T) {
-	truncateTables(t)
+func useGameRoundDatabase(t *testing.T, dialect string, upgrade bool) {
+	t.Helper()
+	var driver gorm.Dialector
+	switch dialect {
+	case "sqlite":
+		driver = sqlite.Open(":memory:")
+	case "mysql":
+		dsn := os.Getenv("TEST_MYSQL_DSN")
+		if dsn == "" {
+			t.Skip("TEST_MYSQL_DSN is not configured")
+		}
+		driver = mysql.Open(dsn)
+	case "postgres":
+		dsn := os.Getenv("TEST_POSTGRES_DSN")
+		if dsn == "" {
+			t.Skip("TEST_POSTGRES_DSN is not configured")
+		}
+		driver = postgres.New(postgres.Config{DSN: dsn, PreferSimpleProtocol: true})
+	}
+	db, err := gorm.Open(driver, &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: "pinball_round_test_"}})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	previousDB, previousLogDB := DB, LOG_DB
+	previousMainType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
+	t.Cleanup(func() {
+		DB, LOG_DB = previousDB, previousLogDB
+		common.SetDatabaseTypes(previousMainType, previousLogType)
+		initCol()
+		assert.NoError(t, sqlDB.Close())
+	})
+	require.False(t, db.Migrator().HasTable(&GameRound{}), "use an isolated test database without existing game rounds")
+	t.Cleanup(func() {
+		assert.NoError(t, db.Migrator().DropTable(&Log{}, &GameRound{}, &User{}))
+	})
+	DB, LOG_DB = db, db
+	common.SetDatabaseTypes(common.DatabaseType(dialect), common.DatabaseType(dialect))
+	initCol()
+	var before []GameRound
+	var legacy []gameRoundBeforeReplay
+	if upgrade {
+		require.NoError(t, db.AutoMigrate(&User{}, &gameRoundBeforeReplay{}, &Log{}))
+		user := createGameTestUser(t)
+		state, err := common.Marshal(starpinball.NewGame("2026-12-11"))
+		require.NoError(t, err)
+		legacy = []gameRoundBeforeReplay{
+			{RoundId: "legacy-playing", UserId: user.Id, GameDay: "2026-12-11", GameKey: GameKeyStarPinball, DisplayName: "Legacy player", Status: GamePlaying, State: string(state), StartedAt: 1_797_000_000_000, LastInputAt: 1_797_000_000_000},
+			{RoundId: "legacy-settled", UserId: user.Id, GameDay: "2026-12-10", GameKey: GameKeyStarPinball, DisplayName: "Legacy winner", Status: GameSettled, Score: 4000, RewardCents: 400, Quota: 2_000_000, StartedAt: 1_796_900_000_000, SettledAt: 1_796_900_030_000, Sequence: 21, Revision: 1, LastInputAt: 1_796_900_000_000},
+		}
+		require.NoError(t, db.Create(&legacy).Error)
+		require.NoError(t, db.Order("id").Find(&before).Error)
+	}
+	for range 2 {
+		require.NoError(t, db.AutoMigrate(&User{}, &GameRound{}, &Log{}))
+	}
+	if upgrade {
+		var after []GameRound
+		require.NoError(t, db.Order("id").Find(&after).Error)
+		assert.Equal(t, before, after)
+		duplicate := legacy[0]
+		duplicate.Id = 0
+		duplicate.RoundId = "duplicate-daily-attempt"
+		duplicates := db.Session(&gorm.Session{Logger: db.Logger.LogMode(gormlogger.Silent)})
+		assert.Error(t, duplicates.Create(&duplicate).Error)
+		duplicate.RoundId = legacy[1].RoundId
+		duplicate.GameDay = "2026-12-09"
+		assert.Error(t, duplicates.Create(&duplicate).Error)
+	}
+	versionQuery := "SELECT version()"
+	if dialect == "sqlite" {
+		versionQuery = "SELECT sqlite_version()"
+	}
+	var version string
+	require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+	t.Logf("database version: %s", version)
+}
+
+func TestStarPinballRoundDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		for _, upgrade := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/upgrade=%v", dialect, upgrade), func(t *testing.T) {
+				useGameRoundDatabase(t, dialect, upgrade)
+				t.Run("random maps persist and settle once", testStarPinballPerRoundMap)
+				for _, scenario := range []struct {
+					name       string
+					earlyClear bool
+					legacy     bool
+					lateMS     int64
+				}{
+					{name: "deadline includes network grace"},
+					{name: "late settlement cannot grant rewards", lateMS: 1},
+					{name: "early clear includes network grace", earlyClear: true},
+					{name: "early clear cannot extend the submission window", earlyClear: true, lateMS: 1},
+					{name: "saved 50-second round includes network grace", legacy: true},
+					{name: "saved 50-second round cannot settle late", legacy: true, lateMS: 1},
+				} {
+					t.Run(scenario.name, func(t *testing.T) {
+						user := createGameTestUser(t)
+						now := time.Date(2026, 12, 12, 10, 0, 0, 0, shanghaiLocation)
+						game := starpinball.NewGame("settlement-window-fixture")
+						trace := []gamecore.Movement{{Y: -1000}}
+						if scenario.earlyClear {
+							for index := range game.Stages {
+								game.Stages[index].Portals = nil
+								game.Stages[index].Groups = []starpinball.Constellation{{
+									Center: starpinball.Point{X: 360, Y: 746},
+									Stars: [5]starpinball.Point{
+										{X: 360, Y: 766}, {X: 360, Y: 756}, {X: 360, Y: 746},
+										{X: 360, Y: 736}, {X: 360, Y: 726},
+									},
+								}}
+							}
+							trace = append(trace, gamecore.Movement{ElapsedMS: 400, Y: -1000}, gamecore.Movement{ElapsedMS: 800, Y: -1000})
+						}
+						if scenario.legacy {
+							for index, endMS := range []int64{14_000, 30_000, 50_000} {
+								game.Stages[index].EndMS = endMS
+								game.Stages[index].LimitMS = 0
+							}
+						}
+						score, elapsedMS, err := game.Replay(trace)
+						require.NoError(t, err)
+						require.Positive(t, score)
+						state, err := common.Marshal(game)
+						require.NoError(t, err)
+						round := GameRound{
+							RoundId: common.GetRandomString(26), UserId: user.Id, GameDay: "2026-12-12",
+							GameKey: GameKeyStarPinball, DisplayName: "Player", Status: GamePlaying,
+							State: string(state), StartedAt: now.UnixMilli(), LastInputAt: now.UnixMilli(),
+						}
+						require.NoError(t, DB.Create(&round).Error)
+						settled, err := SettleGameRound(user.Id, round.RoundId, trace, now.Add(time.Duration(elapsedMS+15_000+scenario.lateMS)*time.Millisecond))
+						var stored GameRound
+						require.NoError(t, DB.First(&stored, round.Id).Error)
+						var credited User
+						require.NoError(t, DB.First(&credited, user.Id).Error)
+						if scenario.lateMS > 0 {
+							require.ErrorIs(t, err, ErrGameExpired)
+							assert.Equal(t, round, stored)
+							assert.Equal(t, user.Quota, credited.Quota)
+							var logCount int64
+							require.NoError(t, LOG_DB.Model(&Log{}).Where("user_id = ?", user.Id).Count(&logCount).Error)
+							assert.Zero(t, logCount)
+							return
+						}
+						require.NoError(t, err)
+						require.NotNil(t, settled.Round)
+						assert.Equal(t, score, settled.Round.Score)
+						assert.Equal(t, GameSettled, stored.Status)
+						assert.Equal(t, user.Quota+stored.Quota, credited.Quota)
+						var replay StarPinballReplay
+						require.NoError(t, common.UnmarshalJsonStr(stored.ReplayData, &replay))
+						assert.Equal(t, 1, replay.Version)
+						assert.Equal(t, trace, replay.Movements)
+						assert.JSONEq(t, round.State, string(replay.InitialState))
+						var restored starpinball.Game
+						require.NoError(t, common.Unmarshal(replay.InitialState, &restored))
+						replayedScore, replayedMS, err := restored.Replay(replay.Movements)
+						require.NoError(t, err)
+						assert.Equal(t, stored.Score, replayedScore)
+						assert.Equal(t, replay.Score, replayedScore)
+						assert.Equal(t, elapsedMS, replayedMS)
+						assert.Equal(t, replay.ElapsedMS, replayedMS)
+						repeated, err := SettleGameRound(user.Id, round.RoundId, nil, now.Add(2*time.Minute))
+						require.NoError(t, err)
+						assert.Equal(t, stored.Score, repeated.Round.Score)
+						assert.Equal(t, stored.Quota, repeated.Round.Quota)
+						assert.Equal(t, stored.ReplayData, repeated.Round.ReplayData)
+					})
+				}
+			})
+		}
+	}
+}
+
+func testStarPinballPerRoundMap(t *testing.T) {
 	user := createGameTestUser(t)
 	now := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
 	view, err := StartGameRound(user.Id, GameKeyStarPinball, now)
@@ -81,10 +286,19 @@ func TestStarPinballSettlesDailyMapOnce(t *testing.T) {
 	require.NotNil(t, view.Round)
 	game, ok := view.Game.(*starpinball.Game)
 	require.True(t, ok)
-	assert.Equal(t, starpinball.NewGame("2026-12-12"), game)
+	assert.NotEqual(t, starpinball.NewGame("2026-12-12"), game)
+	otherUser := createGameTestUser(t)
+	other, err := StartGameRound(otherUser.Id, GameKeyStarPinball, now)
+	require.NoError(t, err)
+	assert.NotEqual(t, game, other.Game)
 	resumed, err := GetGameToday(user.Id, now.Add(time.Second))
 	require.NoError(t, err)
 	assert.Equal(t, game, resumed.Game)
+	duplicateStart, err := StartGameRound(user.Id, GameKeyStarPinball, now.Add(2*time.Second))
+	require.NoError(t, err)
+	assert.Equal(t, view.Round.RoundId, duplicateStart.Round.RoundId)
+	assert.Equal(t, view.Round.StartedAt, duplicateStart.Round.StartedAt)
+	assert.Equal(t, game, duplicateStart.Game)
 	_, err = StartGameRound(user.Id, GameKeyCoinCapture, now.Add(time.Second))
 	assert.ErrorIs(t, err, ErrGameAlreadySelected)
 
@@ -103,6 +317,11 @@ func TestStarPinballSettlesDailyMapOnce(t *testing.T) {
 	assert.LessOrEqual(t, settled.Round.Score, 8000)
 	assert.Equal(t, settled.Round.Score/10, settled.Round.RewardCents)
 	assert.Empty(t, settled.Round.State)
+	assert.NotEmpty(t, settled.Round.ReplayData)
+	response, err := common.Marshal(settled)
+	require.NoError(t, err)
+	assert.NotContains(t, string(response), `"replay_data"`)
+	assert.NotContains(t, string(response), `"movements"`)
 	duplicate, err := SettleGameRound(user.Id, view.Round.RoundId, nil, now.Add(2*time.Minute))
 	require.NoError(t, err)
 	require.NotNil(t, duplicate.Round)

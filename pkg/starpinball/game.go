@@ -56,8 +56,8 @@ type Game struct {
 	Stages [3]Stage `json:"stages"`
 }
 
-func NewGame(gameDay string) *Game {
-	seed := sha256.Sum256([]byte(gameDay))
+func NewGame(seedKey string) *Game {
+	seed := sha256.Sum256([]byte(seedKey))
 	gold := rand.New(rand.NewChaCha8(seed))
 	game := &Game{Stages: [3]Stage{
 		{EndMS: 8000, Value: 60, Bonus: 100, Portals: []Point{}},

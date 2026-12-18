@@ -61,7 +61,7 @@ func SettleCoinCapture(c *gin.Context) {
 	}
 	view, err := model.SettleCoinCaptureRound(c.GetInt("id"), body.RoundId, body.Movements, time.Now())
 	if err != nil {
-		if errors.Is(err, model.ErrCoinCaptureInput) || errors.Is(err, model.ErrCoinCaptureNotFound) || errors.Is(err, model.ErrCoinCaptureNotFinished) {
+		if errors.Is(err, model.ErrCoinCaptureInput) || errors.Is(err, model.ErrCoinCaptureNotFound) || errors.Is(err, model.ErrCoinCaptureNotFinished) || errors.Is(err, model.ErrGameExpired) {
 			common.ApiError(c, err)
 			return
 		}

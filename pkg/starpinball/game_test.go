@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDailyMapIsSharedAndChangesAtMidnight(t *testing.T) {
+func TestMapSeedReproducesLayoutAndChangesWithAnotherSeed(t *testing.T) {
 	game := NewGame("2026-12-12")
 	assert.Equal(t, game, NewGame("2026-12-12"))
 	assert.NotEqual(t, game, NewGame("2026-12-13"))
