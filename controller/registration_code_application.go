@@ -20,7 +20,10 @@ import (
 	"gorm.io/gorm"
 )
 
-const registrationApplicationPurposeLimit = 500
+const (
+	registrationApplicationPurposeMin   = 10
+	registrationApplicationPurposeLimit = 500
+)
 
 func SubmitRegistrationCodeApplication(c *gin.Context) {
 	if !common.RegistrationCodeEnabled {
@@ -45,6 +48,10 @@ func SubmitRegistrationCodeApplication(c *gin.Context) {
 	purpose := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(body.Purpose, "\r\n", "\n"), "\r", "\n"))
 	if purpose == "" {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Enter a reason for applying"))
+		return
+	}
+	if utf8.RuneCountInString(purpose) < registrationApplicationPurposeMin {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Application reason must be at least {{min}} characters", map[string]any{"min": registrationApplicationPurposeMin}))
 		return
 	}
 	if utf8.RuneCountInString(purpose) > registrationApplicationPurposeLimit {

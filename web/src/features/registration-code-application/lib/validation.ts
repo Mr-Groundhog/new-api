@@ -19,9 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 import { z } from 'zod'
 
+export const REGISTRATION_APPLICATION_PURPOSE_MIN = 10
 export const REGISTRATION_APPLICATION_PURPOSE_LIMIT = 500
 
 export function registrationApplicationSchema(t: TFunction) {
+  const min = REGISTRATION_APPLICATION_PURPOSE_MIN
   const max = REGISTRATION_APPLICATION_PURPOSE_LIMIT
   return z.object({
     email: z
@@ -33,6 +35,10 @@ export function registrationApplicationSchema(t: TFunction) {
       .string()
       .trim()
       .min(1, t('Enter a reason for applying'))
+      .refine(
+        (value) => value.length === 0 || [...value].length >= min,
+        t('Application reason must be at least {{min}} characters', { min })
+      )
       .refine(
         (value) => [...value].length <= max,
         t('Application reason must be {{max}} characters or fewer', { max })

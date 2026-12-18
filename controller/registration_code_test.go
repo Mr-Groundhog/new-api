@@ -257,6 +257,7 @@ func TestRegistrationCodeApplicationValidation(t *testing.T) {
 		{"switch closed", "apply@example.com", "research", false, http.StatusForbidden},
 		{"multiple recipients", "apply@example.com;other@example.com", "research", true, http.StatusBadRequest},
 		{"empty reason", "apply@example.com", " \t\n", true, http.StatusBadRequest},
+		{"reason too short", "apply@example.com", strings.Repeat("申", registrationApplicationPurposeMin-1), true, http.StatusBadRequest},
 		{"reason too long", "apply@example.com", strings.Repeat("申", 501), true, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

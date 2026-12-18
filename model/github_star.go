@@ -253,7 +253,7 @@ func ApproveGithubStarRewardClaim(claimId int, operatorId int) (*GithubStarRewar
 
 	// 数据库变更已提交，此时才同步额度缓存，缓存失败不影响已落库的发放结果。
 	syncCreditUserQuotaCache(claim.UserId, claim.RewardQuota, "github star reward")
-	RecordLog(claim.UserId, LogTypeTopup, common.NewMessage("GitHub Star 奖励发放成功，获得 {{quota}}（仓库 {{repository}}）",
+	RecordLog(claim.UserId, LogTypeSystem, common.NewMessage("GitHub Star 奖励发放成功，获得 {{quota}}（仓库 {{repository}}）",
 		map[string]any{"quota": logger.FormatQuota(claim.RewardQuota), "repository": claim.Repository}))
 	return claim, nil
 }

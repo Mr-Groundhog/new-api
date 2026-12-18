@@ -47,6 +47,7 @@ import { submitRegistrationApplication } from '../api'
 import {
   registrationApplicationSchema,
   REGISTRATION_APPLICATION_PURPOSE_LIMIT,
+  REGISTRATION_APPLICATION_PURPOSE_MIN,
 } from '../lib/validation'
 
 type ApplicationFormProps = {
@@ -131,7 +132,7 @@ export function ApplicationForm(props: ApplicationFormProps) {
                   </FormLabel>
                   <FormDescription>
                     {t(
-                      'Explain how you plan to use the service in your own words. Applications with vague or AI-generated reasons may be rejected.'
+                      'Explain how you plan to use this service. Applications with vague or AI-generated reasons will be rejected.'
                     )}
                   </FormDescription>
                   <FormControl describedBy={purposeRemainingId}>
@@ -140,6 +141,7 @@ export function ApplicationForm(props: ApplicationFormProps) {
                       className='field-sizing-fixed'
                       placeholder={t('How do you plan to use the service?')}
                       rows={5}
+                      minLength={REGISTRATION_APPLICATION_PURPOSE_MIN}
                       maxLength={REGISTRATION_APPLICATION_PURPOSE_LIMIT}
                       required
                     />

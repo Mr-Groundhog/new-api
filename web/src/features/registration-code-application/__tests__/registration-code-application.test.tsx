@@ -175,7 +175,43 @@ describe('Registration code application', () => {
 
     expect(reason).toHaveAttribute('rows', '5')
     expect(reason).toHaveAccessibleDescription(
-      'Explain how you plan to use the service in your own words. Applications with vague or AI-generated reasons may be rejected. Remaining characters (500)'
+      'Explain how you plan to use this service. Applications with vague or AI-generated reasons will be rejected. Remaining characters (500)'
+    )
+  })
+
+  it('requires at least ten characters for the application reason', async () => {
+    const user = userEvent.setup()
+    const post = vi.spyOn(api, 'post').mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: { lookup_code: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' },
+      },
+    })
+    await renderApplicationPage(true)
+
+    await user.type(
+      await screen.findByRole('textbox', { name: 'Email address' }),
+      'user@example.com'
+    )
+    const reason = screen.getByRole('textbox', { name: 'Application reason' })
+    await user.type(reason, '123456789')
+    await user.click(screen.getByRole('button', { name: 'Submit application' }))
+
+    expect(
+      await screen.findByText(
+        'Application reason must be at least 10 characters'
+      )
+    ).toBeVisible()
+    expect(post).not.toHaveBeenCalled()
+
+    await user.type(reason, '0')
+    await user.click(screen.getByRole('button', { name: 'Submit application' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/registration-code/application',
+        { email: 'user@example.com', purpose: '1234567890' },
+        expect.objectContaining({ skipAuthRefresh: true })
+      )
     )
   })
 
