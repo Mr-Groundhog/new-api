@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -221,9 +222,39 @@ func (t *Task) GetUpstreamTaskID() string {
 // 新数据存在 PrivateData.ResultURL 中；旧数据回退到 FailReason（历史兼容）
 func (t *Task) GetResultURL() string {
 	if t.PrivateData.ResultURL != "" {
+		if t.Status == TaskStatusFailure && common.PublicErrorText(t.PrivateData.ResultURL) != t.PrivateData.ResultURL {
+			return ""
+		}
 		return t.PrivateData.ResultURL
 	}
-	return t.FailReason
+	if t.HasLegacyResultURL() {
+		return t.FailReason
+	}
+	return ""
+}
+
+func (t *Task) HasLegacyResultURL() bool {
+	if t.Status == TaskStatusFailure {
+		return false
+	}
+	scheme, rest, ok := strings.Cut(strings.TrimSpace(t.FailReason), ":")
+	return ok && (strings.EqualFold(scheme, "data") || strings.HasPrefix(rest, "//") &&
+		(strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "http")))
+}
+
+// Older successful tasks use FailReason for their result URL.
+func (t *Task) PublicFailReason() string {
+	if t.Status == TaskStatusSuccess && t.HasLegacyResultURL() {
+		return t.FailReason
+	}
+	return common.PublicErrorText(t.FailReason)
+}
+
+func (t *Task) PublicData() json.RawMessage {
+	if t.Status == TaskStatusFailure && len(t.Data) > 0 {
+		return json.RawMessage(common.PublicErrorFieldsJSON(string(t.Data)))
+	}
+	return t.Data
 }
 
 // ClientIdentifier 返回任务提交时快照的客户端标识，供轮询阶段的结算/退款日志

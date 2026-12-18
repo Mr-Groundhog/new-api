@@ -470,6 +470,7 @@ const (
 	MsgRelayRetryGetChannelFailed           = "relay.retry_get_channel_failed"
 	MsgRelayRetryNoAvailableChannel         = "relay.retry_no_available_channel"
 	MsgRelayAccessTokenUnsupported          = "relay.access_token_unsupported"
+	MsgRelayUpstreamNoOutput                = "relay.upstream_no_output"
 	MsgUserDefaultTokenName                 = "user.default_token_name"
 	MsgEmailVerificationSubject             = "email.verification.subject"
 	MsgEmailVerificationGreeting            = "email.verification.greeting"

@@ -83,12 +83,10 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	RecordRelayErrorLog(c, channelError.ChannelId, err, relayInfo)
 }
 
-// RecordRelayErrorLog writes request filter rejections and enabled relay error
-// logs. channelId is 0 for a request that reached no channel.
+// RecordRelayErrorLog writes request filter rejections, enabled relay error
+// logs, and streams the upstream ended without output. channelId is 0 for a
+// request that reached no channel.
 func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
-	if !types.IsRecordErrorLog(err) {
-		return
-	}
 	var filterRejection *relaycommon.RequestPluginRejected
 	if err.GetErrorCode() == types.ErrorCodeRequestRejected && relayInfo != nil {
 		records := relayInfo.RequestPluginRecord
@@ -99,7 +97,10 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 			filterRejection = records[index].Rejected
 		}
 	}
-	if !constant.ErrorLogEnabled && filterRejection == nil {
+	// A stream the upstream ended without output leaves no consume log once
+	// it is refunded, so it is logged even with error logs off.
+	emptyFailure := relayInfo != nil && relayInfo.StreamStatus.EndedWithoutEvent()
+	if (!constant.ErrorLogEnabled && !emptyFailure && filterRejection == nil) || !types.IsRecordErrorLog(err) {
 		return
 	}
 	userId := c.GetInt("id")
@@ -116,6 +117,9 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	other.SetPublic("status_code", err.StatusCode)
 	if filterRejection != nil && len(filterRejection.MatchedKeywords) > 0 {
 		other.SetPublic("request_filter_keywords", filterRejection.MatchedKeywords)
+	}
+	if emptyFailure {
+		other.SetPublic("empty_failure", true)
 	}
 	AppendRelayLogAdminInfo(c, relayInfo, other)
 	appendRequestPluginRecord(relayInfo, other)

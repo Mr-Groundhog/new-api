@@ -28,7 +28,7 @@ func openRegistrationApplicationDatabase(t *testing.T) *gorm.DB {
 		if path == "" {
 			path = filepath.Join(t.TempDir(), "registration-application.db")
 		}
-		db, err = gorm.Open(sqlite.Open(path), newGormConfig(true))
+		db, err = openDatabase(sqliteDialector{sqlite.Dialector{DSN: path}}, true)
 	}
 	require.NoError(t, err)
 	sqlDB, err := db.DB()

@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation } from '@tanstack/react-query'
 import { ArrowRight, Loader2 } from 'lucide-react'
-import { useCallback, useId, useState } from 'react'
+import { useId } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -61,32 +61,23 @@ export function ApplicationForm(props: ApplicationFormProps) {
     resolver: zodResolver(registrationApplicationSchema(t)),
     defaultValues: { email: '', purpose: '' },
   })
-  const [turnstileKey, setTurnstileKey] = useState(0)
   const {
     isTurnstileEnabled,
-    turnstileSiteKey,
-    turnstileToken,
-    setTurnstileToken,
-    validateTurnstile,
+    turnstileReady,
+    turnstileWidgetKey,
+    turnstileProps,
+    consumeTurnstileToken,
   } = useTurnstile()
-  const clearTurnstile = useCallback(
-    () => setTurnstileToken(''),
-    [setTurnstileToken]
-  )
   const submission = useMutation({
-    mutationFn: (values: { email: string; purpose: string }) =>
-      submitRegistrationApplication(values, turnstileToken),
+    mutationFn: (input: {
+      values: { email: string; purpose: string }
+      turnstileToken: string
+    }) => submitRegistrationApplication(input.values, input.turnstileToken),
     gcTime: 0,
     meta: { errorToast: false },
     onSuccess: (result) => {
       props.onSubmitted(result.lookup_code)
       form.reset()
-    },
-    onSettled: () => {
-      if (isTurnstileEnabled) {
-        clearTurnstile()
-        setTurnstileKey((key) => key + 1)
-      }
     },
   })
 
@@ -102,7 +93,9 @@ export function ApplicationForm(props: ApplicationFormProps) {
         <form
           noValidate
           onSubmit={form.handleSubmit((values) => {
-            if (validateTurnstile()) submission.mutate(values)
+            const turnstileToken = consumeTurnstileToken()
+            if (turnstileToken === null) return
+            submission.mutate({ values, turnstileToken })
           })}
         >
           <FieldGroup className='gap-4'>
@@ -172,19 +165,12 @@ export function ApplicationForm(props: ApplicationFormProps) {
               )}
             />
             {isTurnstileEnabled && (
-              <Turnstile
-                key={turnstileKey}
-                siteKey={turnstileSiteKey}
-                onVerify={setTurnstileToken}
-                onExpire={clearTurnstile}
-              />
+              <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
             )}
             <Button
               type='submit'
               className='h-10.5 w-full'
-              disabled={
-                submission.isPending || (isTurnstileEnabled && !turnstileToken)
-              }
+              disabled={submission.isPending || !turnstileReady}
             >
               {t('Submit application')}
               {submission.isPending ? (
