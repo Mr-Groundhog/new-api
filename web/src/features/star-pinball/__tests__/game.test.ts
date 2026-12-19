@@ -53,6 +53,17 @@ function game(directHits = 2): PinballGame {
   })
 }
 
+function clearMap(run: PinballGame): void {
+  for (const count of [4, 5, 6]) {
+    for (let index = 0; index < count; index++) {
+      expect(run.act(direction(0))).toBe(true)
+      run.advance(run.elapsed + 100 + 140 * index)
+      if (run.explodeAt) expect(run.act({ x: 0, y: 0 })).toBe(true)
+      run.advance(run.elapsed + 200)
+    }
+  }
+}
+
 describe('Star Pinball', () => {
   it.each([
     [0, 5000],
@@ -62,14 +73,7 @@ describe('Star Pinball', () => {
     [5, 8000],
   ])('scores %i hits per group at %i on a full clear', (hits, score) => {
     const run = game(hits)
-    for (const count of [4, 5, 6]) {
-      for (let index = 0; index < count; index++) {
-        expect(run.act(direction(0))).toBe(true)
-        run.advance(run.elapsed + 100 + 140 * index)
-        if (run.explodeAt) expect(run.act({ x: 0, y: 0 })).toBe(true)
-        run.advance(run.elapsed + 200)
-      }
-    }
+    clearMap(run)
     expect(run.finished).toBe(true)
     expect(run.score).toBe(score)
     expect(run.effects.reduce((sum, event) => sum + event.points, 0)).toBe(
@@ -81,6 +85,29 @@ describe('Star Pinball', () => {
     expect(restored.score).toBe(score)
     expect(restored.elapsed).toBe(run.elapsed)
     expect(restored.finished).toBe(true)
+  })
+
+  it('adds hidden scores beyond the visible limit without emitting effects', () => {
+    const map = game(5).map
+    map.stages[0].hiddenStars = [{ x: 360, y: 800, points: 333 }]
+    map.stages[1].hiddenStars = [{ x: 360, y: 800, points: 222 }]
+    map.stages[2].hiddenStars = [{ x: 360, y: 800, points: 444 }]
+
+    const run = new PinballGame(map)
+    clearMap(run)
+
+    expect(run.finished).toBe(true)
+    expect(run.score).toBe(8999)
+    expect(run.effects.reduce((sum, event) => sum + event.points, 0)).toBe(
+      8000
+    )
+    expect(
+      run.effects.some((effect) => effect.x === 360 && effect.y === 800)
+    ).toBe(false)
+
+    const restored = new PinballGame(map)
+    restored.resume(run.movements, 30_000)
+    expect(restored.score).toBe(8999)
   })
 
   it('discards spare time on an early clear and bursts at the new deadline after resume', () => {

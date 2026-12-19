@@ -74,19 +74,27 @@ type GameRound struct {
 func (GameRound) TableName() string { return "coin_capture_rounds" }
 
 type StarPinballReplay struct {
-	Version      int                 `json:"version"`
-	InitialState json.RawMessage     `json:"initial_state"`
-	Movements    []gamecore.Movement `json:"movements"`
-	Score        int                 `json:"score"`
-	ElapsedMS    int64               `json:"elapsed_ms"`
+	Version      int                         `json:"version"`
+	InitialState json.RawMessage             `json:"initial_state"`
+	Movements    []gamecore.Movement         `json:"movements"`
+	Score        int                         `json:"score"`
+	ElapsedMS    int64                       `json:"elapsed_ms"`
+	HiddenScore  int                         `json:"hidden_score"`
+	HiddenHits   []starpinball.HiddenStarHit `json:"hidden_hits"`
+}
+
+type GameSettlement struct {
+	HiddenScore int                         `json:"hidden_score"`
+	HiddenHits  []starpinball.HiddenStarHit `json:"hidden_hits"`
 }
 
 type GameView struct {
-	Round        *GameRound `json:"round"`
-	Game         any        `json:"game,omitempty"`
-	ServerTime   int64      `json:"server_time"`
-	RewardAmount string     `json:"reward_amount"`
-	Games        []string   `json:"games"`
+	Round        *GameRound      `json:"round"`
+	Game         any             `json:"game,omitempty"`
+	ServerTime   int64           `json:"server_time"`
+	RewardAmount string          `json:"reward_amount"`
+	Games        []string        `json:"games"`
+	Settlement   *GameSettlement `json:"settlement,omitempty"`
 }
 
 type GameRanking struct {
@@ -138,42 +146,80 @@ func newGameState(gameKey, seedKey string) (any, error) {
 	}
 }
 
-func replayGame(gameKey string, state string, movements []gamecore.Movement) (int, int64, error) {
+type gameReplay struct {
+	score       int
+	elapsedMS   int64
+	hiddenScore int
+	hiddenHits  []starpinball.HiddenStarHit
+}
+
+func replayGame(gameKey string, state string, movements []gamecore.Movement) (gameReplay, error) {
 	switch normalizedGameKey(gameKey) {
 	case GameKeyCoinCapture:
 		game := &coincapture.Game{}
 		if err := common.UnmarshalJsonStr(state, game); err != nil {
-			return 0, 0, err
+			return gameReplay{}, err
 		}
 		if err := game.Replay(movements); err != nil {
-			return 0, 0, ErrGameInput
+			return gameReplay{}, ErrGameInput
 		}
-		return game.Score, game.ElapsedMS, nil
+		return gameReplay{score: game.Score, elapsedMS: game.ElapsedMS}, nil
 	case GameKeyVaultDive:
 		game := &vaultdive.Game{}
 		if err := common.UnmarshalJsonStr(state, game); err != nil {
-			return 0, 0, err
+			return gameReplay{}, err
 		}
 		if err := game.Replay(movements); err != nil {
-			return 0, 0, ErrGameInput
+			return gameReplay{}, ErrGameInput
 		}
 		if !game.Finished {
-			return 0, game.ElapsedMS, ErrGameNotFinished
+			return gameReplay{elapsedMS: game.ElapsedMS}, ErrGameNotFinished
 		}
-		return game.FinalScore(), game.ElapsedMS, nil
+		return gameReplay{score: game.FinalScore(), elapsedMS: game.ElapsedMS}, nil
 	case GameKeyStarPinball:
 		var game starpinball.Game
 		if err := common.UnmarshalJsonStr(state, &game); err != nil {
-			return 0, 0, err
+			return gameReplay{}, err
 		}
-		score, elapsed, err := game.Replay(movements)
+		result, err := game.ReplayDetailed(movements)
 		if err != nil {
-			return 0, 0, ErrGameInput
+			return gameReplay{}, ErrGameInput
 		}
-		return score, elapsed, nil
+		return gameReplay{
+			score:       result.Score,
+			elapsedMS:   result.ElapsedMS,
+			hiddenScore: result.HiddenScore,
+			hiddenHits:  result.HiddenHits,
+		}, nil
 	default:
-		return 0, 0, ErrGameNotFound
+		return gameReplay{}, ErrGameNotFound
 	}
+}
+
+func starPinballSettlement(round *GameRound) *GameSettlement {
+	if round == nil || normalizedGameKey(round.GameKey) != GameKeyStarPinball || round.ReplayData == "" {
+		return nil
+	}
+	var replay StarPinballReplay
+	if err := common.UnmarshalJsonStr(round.ReplayData, &replay); err != nil {
+		return nil
+	}
+	if replay.Version < 2 {
+		var game starpinball.Game
+		if err := common.Unmarshal(replay.InitialState, &game); err != nil {
+			return nil
+		}
+		result, err := game.ReplayDetailed(replay.Movements)
+		if err != nil {
+			return nil
+		}
+		replay.HiddenScore, replay.HiddenHits = result.HiddenScore, result.HiddenHits
+	}
+	hits := replay.HiddenHits
+	if hits == nil {
+		hits = []starpinball.HiddenStarHit{}
+	}
+	return &GameSettlement{HiddenScore: replay.HiddenScore, HiddenHits: hits}
 }
 
 func GetGameToday(userId int, now time.Time) (*GameView, error) {
@@ -198,6 +244,8 @@ func GetGameToday(userId int, now time.Time) (*GameView, error) {
 			return nil, err
 		}
 		view.Game = state
+	} else {
+		view.Settlement = starPinballSettlement(&round)
 	}
 	return view, nil
 }
@@ -325,12 +373,14 @@ func SettleGameRound(userId int, roundId string, movements []gamecore.Movement, 
 		view.Round, view.ServerTime = &round, now.UnixMilli()
 		view.RewardAmount = fmt.Sprintf("%d.%02d", round.RewardCents/100, round.RewardCents%100)
 		if round.Status == GameSettled {
+			view.Settlement = starPinballSettlement(&round)
 			return nil
 		}
-		score, elapsedMS, err := replayGame(round.GameKey, round.State, movements)
+		replayed, err := replayGame(round.GameKey, round.State, movements)
 		if err != nil {
 			return err
 		}
+		score, elapsedMS := replayed.score, replayed.elapsedMS
 		realElapsedMS := now.UnixMilli() - round.StartedAt
 		if elapsedMS <= 0 || realElapsedMS < elapsedMS {
 			return ErrGameNotFinished
@@ -349,14 +399,19 @@ func SettleGameRound(userId int, roundId string, movements []gamecore.Movement, 
 			return ErrGameInput
 		}
 		if round.GameKey == GameKeyStarPinball {
+			hiddenHits := replayed.hiddenHits
+			if hiddenHits == nil {
+				hiddenHits = []starpinball.HiddenStarHit{}
+			}
 			replay, err := common.Marshal(StarPinballReplay{
-				Version: 1, InitialState: json.RawMessage(round.State), Movements: append([]gamecore.Movement{}, movements...),
-				Score: score, ElapsedMS: elapsedMS,
+				Version: 2, InitialState: json.RawMessage(round.State), Movements: append([]gamecore.Movement{}, movements...),
+				Score: score, ElapsedMS: elapsedMS, HiddenScore: replayed.hiddenScore, HiddenHits: hiddenHits,
 			})
 			if err != nil {
 				return err
 			}
 			round.ReplayData = string(replay)
+			view.Settlement = &GameSettlement{HiddenScore: replayed.hiddenScore, HiddenHits: hiddenHits}
 		}
 		round.Score = score
 		round.RewardCents = score / 10

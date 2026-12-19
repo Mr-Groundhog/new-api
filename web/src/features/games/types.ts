@@ -37,12 +37,23 @@ export type GameRound = {
   top_up_id: number
 }
 
+export type HiddenStarHit = {
+  stage: number
+  points: number
+}
+
+export type GameSettlement = {
+  hidden_score: number
+  hidden_hits: HiddenStarHit[]
+}
+
 export type GameStatus<TGame = unknown> = {
   round: GameRound | null
   game?: TGame
   server_time: number
   reward_amount: string
   games: GameKey[]
+  settlement?: GameSettlement
 }
 
 export type PlayerRanking = {

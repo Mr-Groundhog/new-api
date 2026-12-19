@@ -69,9 +69,20 @@ function PinballOverlay({ game }: { game: ReturnType<typeof usePinball> }) {
           <>
             <h3 className='text-lg font-bold'>{t('Run complete')}</h3>
             <p className='text-2xl font-black text-amber-200' role='status'>
-              {t('Final score: {{score}}', {
-                score: formatNumber(game.score, locale),
-              })}
+              {game.settlement && game.settlement.hidden_score > 0
+                ? t(
+                    'Total score: {{score}} (Hidden: {{hidden}})',
+                    {
+                      score: formatNumber(game.score, locale),
+                      hidden: formatNumber(
+                        game.settlement.hidden_score,
+                        locale
+                      ),
+                    }
+                  )
+                : t('Total score: {{score}}', {
+                    score: formatNumber(game.score, locale),
+                  })}
             </p>
             <p>{t('Quota earned: {{amount}}', { amount: game.reward })}</p>
           </>
@@ -113,7 +124,7 @@ function PinballOverlay({ game }: { game: ReturnType<typeof usePinball> }) {
       </p>
       <p className='font-medium text-amber-200'>
         {t(
-          'On maps 2 and 3, a direct hit adds {{points}} points per star and another {{gold}} for gold stars. Bursts and shockwaves do not earn these bonuses.',
+          'Direct hits on gold stars add {{gold}} points on every map. On maps 2 and 3, direct hits also add {{points}} points per star. Bursts and shockwaves do not earn these bonuses.',
           {
             points: formatNumber(DIRECT_BONUS, locale),
             gold: formatNumber(GOLD_BONUS, locale),

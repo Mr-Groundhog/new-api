@@ -180,7 +180,7 @@ describe('Star Pinball controls', () => {
     const start = await screen.findByRole('button', { name: 'Start game' })
     expect(screen.queryByText(/Map timers:/)).not.toBeInTheDocument()
     expect(screen.getByText(/Dim stars are already cleared/)).toBeVisible()
-    expect(screen.getByText(/direct hit adds 40 points/)).toBeVisible()
+    expect(screen.getByText(/direct hits also add 40 points/)).toBeVisible()
     expect(startGame).not.toHaveBeenCalled()
     fireEvent.click(start)
     await screen.findByRole('button', {
@@ -222,6 +222,7 @@ describe('Star Pinball controls', () => {
     )
     fireEvent.click(await screen.findByRole('button', { name: /retry/i }))
     expect(await screen.findByText('Quota earned: 0.24')).toBeVisible()
+    expect(screen.getByText('Total score: 240')).toBeVisible()
     expect(settleGame).toHaveBeenLastCalledWith(
       'pinball-1',
       trace,
@@ -263,5 +264,32 @@ describe('Star Pinball controls', () => {
       { elapsed_ms: 10_000, x: 10, y: -1000 },
       { elapsed_ms: 10_080, x: 0, y: 0 },
     ])
+  })
+
+  it('adds the hidden score total to the final score', async () => {
+    const view = activeRound()
+    const round = view.round
+    if (!round) throw new Error('Missing round')
+    vi.mocked(getGameStatus).mockResolvedValue({
+      ...view,
+      round: { ...round, status: 2, score: 8999, reward_cents: 899 },
+      game: undefined,
+      reward_amount: '8.99',
+      settlement: {
+        hidden_score: 999,
+        hidden_hits: [
+          { stage: 1, points: 333 },
+          { stage: 2, points: 222 },
+          { stage: 3, points: 444 },
+        ],
+      },
+    })
+    renderGame()
+    expect(
+      await screen.findByText('Total score: 8,999 (Hidden: 999)')
+    ).toBeVisible()
+    expect(screen.queryByText(/Hidden score/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Stage 1/)).not.toBeInTheDocument()
+    expect(screen.getByText('Quota earned: 8.99')).toBeVisible()
   })
 })

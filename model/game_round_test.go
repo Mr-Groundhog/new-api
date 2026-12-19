@@ -255,9 +255,14 @@ func TestStarPinballRoundDatabaseMatrix(t *testing.T) {
 						assert.Equal(t, user.Quota+stored.Quota, credited.Quota)
 						var replay StarPinballReplay
 						require.NoError(t, common.UnmarshalJsonStr(stored.ReplayData, &replay))
-						assert.Equal(t, 1, replay.Version)
+						assert.Equal(t, 2, replay.Version)
 						assert.Equal(t, trace, replay.Movements)
 						assert.JSONEq(t, round.State, string(replay.InitialState))
+						assert.Zero(t, replay.HiddenScore)
+						assert.Empty(t, replay.HiddenHits)
+						require.NotNil(t, settled.Settlement)
+						assert.Zero(t, settled.Settlement.HiddenScore)
+						assert.Empty(t, settled.Settlement.HiddenHits)
 						var restored starpinball.Game
 						require.NoError(t, common.Unmarshal(replay.InitialState, &restored))
 						replayedScore, replayedMS, err := restored.Replay(replay.Movements)
@@ -278,6 +283,95 @@ func TestStarPinballRoundDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestStarPinballSettlesHiddenBonusesAsNormalScore(t *testing.T) {
+	truncateTables(t)
+	user := createGameTestUser(t)
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, shanghaiLocation)
+	view, err := StartGameRound(user.Id, GameKeyStarPinball, now)
+	require.NoError(t, err)
+
+	values := []int{1000, 300, 300}
+	hiddenPoints := []int{333, 222, 444}
+	game := starpinball.Game{}
+	for index := range game.Stages {
+		stars := [5]starpinball.Point{}
+		for star := range stars {
+			stars[star] = starpinball.Point{X: 360, Y: 800}
+		}
+		game.Stages[index] = starpinball.Stage{
+			EndMS:   int64(1000 * (index + 1)),
+			LimitMS: 1000,
+			Value:   values[index],
+			Groups: []starpinball.Constellation{{
+				Center: starpinball.Point{X: 360, Y: 800},
+				Stars:  stars,
+			}},
+			Portals:     []starpinball.Point{},
+			HiddenStars: []starpinball.HiddenStar{{X: 360, Y: 800, Points: hiddenPoints[index]}},
+		}
+	}
+	state, err := common.Marshal(game)
+	require.NoError(t, err)
+	require.NoError(t, DB.Model(&GameRound{}).Where("id = ?", view.Round.Id).Update("state", string(state)).Error)
+
+	trace := []gamecore.Movement{
+		{ElapsedMS: 0, Y: -1000},
+		{ElapsedMS: 240, Y: -1000},
+		{ElapsedMS: 480, Y: -1000},
+	}
+	settled, err := SettleGameRound(user.Id, view.Round.RoundId, trace, now.Add(time.Second))
+	require.NoError(t, err)
+	require.NotNil(t, settled.Round)
+	assert.Equal(t, 8999, settled.Round.Score)
+	assert.Equal(t, 899, settled.Round.RewardCents)
+	assert.Equal(t, 8999, starpinball.MaxScore)
+	assert.Equal(t, 899, settled.Round.Score/10)
+
+	var replay StarPinballReplay
+	require.NoError(t, common.UnmarshalJsonStr(settled.Round.ReplayData, &replay))
+	assert.Equal(t, 8999, replay.Score)
+	assert.Equal(t, 2, replay.Version)
+	assert.Equal(t, 999, replay.HiddenScore)
+	expectedHits := []starpinball.HiddenStarHit{
+		{Stage: 1, Points: 333},
+		{Stage: 2, Points: 222},
+		{Stage: 3, Points: 444},
+	}
+	assert.Equal(t, expectedHits, replay.HiddenHits)
+	require.NotNil(t, settled.Settlement)
+	assert.Equal(t, 999, settled.Settlement.HiddenScore)
+	assert.Equal(t, expectedHits, settled.Settlement.HiddenHits)
+
+	today, err := GetGameToday(user.Id, now.Add(2*time.Second))
+	require.NoError(t, err)
+	require.NotNil(t, today.Settlement)
+	assert.Equal(t, settled.Settlement, today.Settlement)
+
+	duplicate, err := SettleGameRound(user.Id, view.Round.RoundId, nil, now.Add(2*time.Second))
+	require.NoError(t, err)
+	require.NotNil(t, duplicate.Settlement)
+	assert.Equal(t, settled.Settlement, duplicate.Settlement)
+
+	payload, err := common.Marshal(settled)
+	require.NoError(t, err)
+	assert.Contains(t, string(payload), `"hidden_score":999`)
+	assert.Contains(t, string(payload), `"hidden_hits":[{"stage":1,"points":333},{"stage":2,"points":222},{"stage":3,"points":444}]`)
+	assert.NotContains(t, string(payload), `"movements"`)
+	assert.NotContains(t, string(payload), `"replay_data"`)
+
+	legacyReplay, err := common.Marshal(StarPinballReplay{
+		Version: 1, InitialState: replay.InitialState, Movements: replay.Movements,
+		Score: replay.Score, ElapsedMS: replay.ElapsedMS,
+	})
+	require.NoError(t, err)
+	require.NoError(t, DB.Model(&GameRound{}).Where("id = ?", settled.Round.Id).Update("replay_data", string(legacyReplay)).Error)
+	restored, err := GetGameToday(user.Id, now.Add(3*time.Second))
+	require.NoError(t, err)
+	require.NotNil(t, restored.Settlement)
+	assert.Equal(t, 999, restored.Settlement.HiddenScore)
+	assert.Equal(t, expectedHits, restored.Settlement.HiddenHits)
+}
+
 func testStarPinballPerRoundMap(t *testing.T) {
 	user := createGameTestUser(t)
 	now := time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC)
@@ -291,6 +385,10 @@ func testStarPinballPerRoundMap(t *testing.T) {
 	other, err := StartGameRound(otherUser.Id, GameKeyStarPinball, now)
 	require.NoError(t, err)
 	assert.NotEqual(t, game, other.Game)
+	apiPayload, err := common.Marshal(view)
+	require.NoError(t, err)
+	assert.Contains(t, string(apiPayload), `"hiddenStars":[`)
+	assert.Contains(t, string(apiPayload), `"points":333`)
 	resumed, err := GetGameToday(user.Id, now.Add(time.Second))
 	require.NoError(t, err)
 	assert.Equal(t, game, resumed.Game)
@@ -314,7 +412,7 @@ func testStarPinballPerRoundMap(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, settled.Round)
 	assert.Positive(t, settled.Round.Score)
-	assert.LessOrEqual(t, settled.Round.Score, 8000)
+	assert.LessOrEqual(t, settled.Round.Score, starpinball.MaxScore)
 	assert.Equal(t, settled.Round.Score/10, settled.Round.RewardCents)
 	assert.Empty(t, settled.Round.State)
 	assert.NotEmpty(t, settled.Round.ReplayData)

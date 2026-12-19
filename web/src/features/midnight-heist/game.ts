@@ -233,7 +233,7 @@ export class CoinCaptureGame {
       phase: this.randomBetween(0, 7),
       alive: true,
     }
-    if (this.randomBetween(0, 1) < 0.13) {
+    if (this.randomBetween(0, 1) < 0.15) {
       coin.value = 3
       coin.r = 12
     }
@@ -410,10 +410,10 @@ export class CoinCaptureGame {
 
   snapshot(): GameSnapshot {
     let multiplier = 1
-    if (this.multT > 0) multiplier = 2
-    else if (this.combo >= 20) multiplier = 3
+    if (this.combo >= 20) multiplier = 3
     else if (this.combo >= 10) multiplier = 2
     else if (this.combo >= 5) multiplier = 1.5
+    if (this.multT > 0) multiplier *= 2
     let status: GameSnapshot['status'] = 'safe'
     if (this.caughtT > 0) status = 'caught'
     else if (this.smokeT > 0) status = 'smoke'

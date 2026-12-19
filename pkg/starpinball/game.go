@@ -11,20 +11,40 @@ import (
 )
 
 const (
-	MaxScore    = 8000
-	DurationMS  = 30_000
-	directBonus = 40
-	goldBonus   = 200
-	stepMS      = 20
-	units       = 200
-	width       = 720
-	height      = 900
-	ballRadius  = 10
+	BaseMaxScore     = 8000
+	hiddenBonusTotal = 999
+	MaxScore         = BaseMaxScore + hiddenBonusTotal
+	DurationMS       = 30_000
+	directBonus      = 40
+	goldBonus        = 200
+	stepMS           = 20
+	units            = 200
+	width            = 720
+	height           = 900
+	ballRadius       = 10
 )
 
 type Point struct {
 	X int64 `json:"x"`
 	Y int64 `json:"y"`
+}
+
+type HiddenStar struct {
+	X      int64 `json:"x"`
+	Y      int64 `json:"y"`
+	Points int   `json:"points"`
+}
+
+type HiddenStarHit struct {
+	Stage  int `json:"stage"`
+	Points int `json:"points"`
+}
+
+type ReplayResult struct {
+	Score       int
+	ElapsedMS   int64
+	HiddenScore int
+	HiddenHits  []HiddenStarHit
 }
 
 type Constellation struct {
@@ -43,6 +63,7 @@ type Stage struct {
 	DirectBonus int             `json:"directBonus,omitempty"`
 	Groups      []Constellation `json:"groups"`
 	Portals     []Point         `json:"portals"`
+	HiddenStars []HiddenStar    `json:"hiddenStars,omitempty"`
 }
 
 func (stage *Stage) deadline(startMS int64) int64 {
@@ -85,10 +106,11 @@ func NewGame(seedKey string) *Game {
 		variant := seed[index]
 		shift := int64(seed[3+index]%55) - 27
 		centers := layouts[index][variant%2]
-		var goldGroups []int
-		if index > 0 {
-			goldGroups = gold.Perm(len(centers))[:3]
+		goldCount := 3
+		if index == 0 {
+			goldCount = 2
 		}
+		goldGroups := gold.Perm(len(centers))[:goldCount]
 		for groupIndex, center := range centers {
 			center.Y += shift
 			if variant&2 != 0 {
@@ -152,6 +174,14 @@ func NewGame(seedKey string) *Game {
 			stage.Portals[1], stage.Portals[3] = stage.Portals[3], stage.Portals[1]
 		}
 	}
+	hiddenPoints := [...]int{333, 222, 444}
+	for index := range game.Stages {
+		hiddenX := int64(48)
+		if gold.IntN(2) != 0 {
+			hiddenX = width - 48
+		}
+		game.Stages[index].HiddenStars = []HiddenStar{{X: hiddenX, Y: 48, Points: hiddenPoints[index]}}
+	}
 	return game
 }
 
@@ -176,39 +206,54 @@ func (group Constellation) at(elapsedMS int64) Constellation {
 }
 
 type run struct {
-	game       *Game
-	stage      int
-	stageStart int64
-	groups     [6]Constellation
-	elapsed    int64
-	readyAt    int64
-	explodeAt  int64
-	position   Point
-	velocity   Point
-	insideGate bool
-	hits       int
-	lit        [6][5]bool
-	complete   [6]bool
-	cleared    int
-	score      int
+	game        *Game
+	stage       int
+	stageStart  int64
+	groups      [6]Constellation
+	elapsed     int64
+	readyAt     int64
+	explodeAt   int64
+	position    Point
+	velocity    Point
+	insideGate  bool
+	hits        int
+	lit         [6][5]bool
+	complete    [6]bool
+	cleared     int
+	score       int
+	hiddenScore int
+	hiddenLit   [3]uint64
+	hiddenHits  []HiddenStarHit
 }
 
 func (game *Game) Replay(movements []gamecore.Movement) (int, int64, error) {
+	result, err := game.ReplayDetailed(movements)
+	return result.Score, result.ElapsedMS, err
+}
+
+func (game *Game) ReplayDetailed(movements []gamecore.Movement) (ReplayResult, error) {
 	play := run{game: game}
 	deadline := game.Stages[len(game.Stages)-1].EndMS
 	previous := int64(-1)
 	for _, move := range movements {
 		if move.ElapsedMS <= previous || move.ElapsedMS < 0 || move.ElapsedMS >= deadline || move.ElapsedMS%stepMS != 0 {
-			return 0, 0, errors.New("invalid pinball timestamp")
+			return ReplayResult{}, errors.New("invalid pinball timestamp")
 		}
 		previous = move.ElapsedMS
 		play.advance(move.ElapsedMS)
 		if play.stage == len(game.Stages) || !play.act(move) {
-			return 0, 0, errors.New("invalid pinball action")
+			return ReplayResult{}, errors.New("invalid pinball action")
 		}
 	}
 	play.advance(deadline)
-	return min(play.score, MaxScore), play.elapsed, nil
+	visibleScore := min(play.score, BaseMaxScore)
+	score := min(visibleScore+play.hiddenScore, MaxScore)
+	return ReplayResult{
+		Score:       score,
+		ElapsedMS:   play.elapsed,
+		HiddenScore: score - visibleScore,
+		HiddenHits:  play.hiddenHits,
+	}, nil
 }
 
 func (play *run) act(move gamecore.Movement) bool {
@@ -323,6 +368,19 @@ func (play *run) fly(stage *Stage) {
 
 func (play *run) illuminate(center Point, radius int64, direct bool) {
 	stage := &play.game.Stages[play.stage]
+	if direct {
+		for index, hidden := range stage.HiddenStars {
+			if hidden.Points <= 0 || play.hiddenLit[play.stage]&(1<<index) != 0 {
+				continue
+			}
+			if !(Point{X: hidden.X, Y: hidden.Y}).within(center, radius) {
+				continue
+			}
+			play.hiddenLit[play.stage] |= 1 << index
+			play.hiddenScore += hidden.Points
+			play.hiddenHits = append(play.hiddenHits, HiddenStarHit{Stage: play.stage + 1, Points: hidden.Points})
+		}
+	}
 	for groupIndex := range stage.Groups {
 		if play.complete[groupIndex] {
 			continue

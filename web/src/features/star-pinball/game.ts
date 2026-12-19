@@ -3,7 +3,8 @@ import type { GameMovement } from '@/features/games/types'
 export const WIDTH = 720
 export const HEIGHT = 900
 export const ORIGIN = { x: 360, y: 846 }
-export const MAX_SCORE = 8000
+export const BASE_MAX_SCORE = 8000
+export const MAX_SCORE = BASE_MAX_SCORE + 999
 export const DIRECT_BONUS = 40
 export const GOLD_BONUS = 200
 export const WARNING_SECONDS = 3
@@ -13,6 +14,7 @@ export const MAX_AIM = 960
 const UNITS = 200
 
 export type Point = { x: number; y: number }
+export type HiddenStar = Point & { points: number }
 type Constellation = {
   center: Point
   stars: Point[]
@@ -28,6 +30,7 @@ export type Stage = {
   directBonus?: number
   groups: Constellation[]
   portals: Point[]
+  hiddenStars?: HiddenStar[]
 }
 export type StarMap = { stages: Stage[] }
 export type GameEffect = Point & {
@@ -73,13 +76,15 @@ export class PinballGame {
   elapsed = 0
   stageIndex = 0
   stageStartedAt = 0
-  score = 0
   hits = 0
   readyAt = 0
   explodeAt = 0
   cleared = 0
   private chain = 0
   private completed = 0
+  private visibleScore = 0
+  private hiddenScore = 0
+  private readonly hiddenLit: number[] = []
   private insideGate = false
   private position = { x: 0, y: 0 }
   private previous = { x: 0, y: 0 }
@@ -92,6 +97,10 @@ export class PinballGame {
 
   get finished(): boolean {
     return this.stageIndex === this.map.stages.length
+  }
+
+  get score(): number {
+    return this.visibleScore + this.hiddenScore
   }
 
   get stageEndMs(): number {
@@ -304,8 +313,8 @@ export class PinballGame {
   }
 
   private award(points: number): number {
-    const earned = Math.min(points, MAX_SCORE - this.score)
-    this.score += earned
+    const earned = Math.min(points, BASE_MAX_SCORE - this.visibleScore)
+    this.visibleScore += earned
     return earned
   }
 
@@ -316,6 +325,26 @@ export class PinballGame {
     delay = 0
   ): void {
     const stage = this.stage
+    if (direct) {
+      const hiddenStars = stage.hiddenStars ?? []
+      let lit = this.hiddenLit[this.stageIndex] ?? 0
+      for (let index = 0; index < hiddenStars.length; index++) {
+        const hidden = hiddenStars[index]
+        if (
+          lit & (1 << index) ||
+          !within(hidden, center, radius) ||
+          hidden.points <= 0
+        ) {
+          continue
+        }
+        lit |= 1 << index
+        this.hiddenScore += Math.min(
+          hidden.points,
+          MAX_SCORE - this.visibleScore - this.hiddenScore
+        )
+      }
+      this.hiddenLit[this.stageIndex] = lit
+    }
     for (let index = 0; index < stage.groups.length; index++) {
       if (this.completed & (1 << index)) continue
       const group = stage.groups[index]

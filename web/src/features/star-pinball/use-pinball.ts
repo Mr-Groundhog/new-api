@@ -234,6 +234,7 @@ export function usePinball() {
     error: settlementError ?? query.error ?? (round ? null : start.error),
     score: completed ? round.score : snapshot.score,
     reward: view?.reward_amount ?? '0.00',
+    settlement: completed ? view?.settlement : undefined,
     available: !!view?.games?.includes(GAME_KEY_STAR_PINBALL),
     start: () => {
       audio.enable()

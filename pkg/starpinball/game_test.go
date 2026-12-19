@@ -16,6 +16,10 @@ func TestMapSeedReproducesLayoutAndChangesWithAnotherSeed(t *testing.T) {
 	for index, stage := range game.Stages {
 		assert.Len(t, stage.Portals, 2*index)
 		assert.Len(t, stage.Groups, 4+index)
+		require.Len(t, stage.HiddenStars, 1)
+		assert.Equal(t, []int{333, 222, 444}[index], stage.HiddenStars[0].Points)
+		assert.Equal(t, int64(48), stage.HiddenStars[0].Y)
+		assert.Contains(t, []int64{48, 672}, stage.HiddenStars[0].X)
 		rotating := 0
 		goldCount := 0
 		for _, group := range stage.Groups {
@@ -33,10 +37,10 @@ func TestMapSeedReproducesLayoutAndChangesWithAnotherSeed(t *testing.T) {
 				assert.True(t, star.X > 0 && star.X < 720 && star.Y > 0 && star.Y < 846)
 			}
 		}
-		assert.Equal(t, []int{0, 3, 3}[index], goldCount)
+		assert.Equal(t, []int{2, 3, 3}[index], goldCount)
 		switch index {
 		case 0:
-			assert.Zero(t, rotating)
+			assert.Equal(t, goldCount, rotating)
 		case 1:
 			assert.Greater(t, rotating, 0)
 			assert.Less(t, rotating, len(stage.Groups))
@@ -91,10 +95,10 @@ func TestFullClearRewardsDirectHitsOverBursts(t *testing.T) {
 		{"two hits per group without gold", 2, 0, 5880},
 		{"two hits per group including one gold", 2, 1, 6080},
 		{"two hits per group including four gold", 2, 4, 6680},
-		{"two hits per group including all gold", 2, 6, 7080},
+		{"two hits per group including all gold", 2, 8, 7480},
 		{"three hits per group including three gold", 3, 3, 6920},
-		{"four hits per group including all gold", 4, 6, 7960},
-		{"all direct hits stop at the score limit", 5, 6, 8000},
+		{"four hits per group including all gold", 4, 8, 8000},
+		{"all direct hits stop at the score limit", 5, 8, 8000},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			game := NewGame("2026-12-12")
@@ -107,6 +111,37 @@ func TestFullClearRewardsDirectHitsOverBursts(t *testing.T) {
 			assert.Error(t, err)
 		})
 	}
+}
+
+func TestHiddenStarsRandomizeTopCornersWithThePlayerSeed(t *testing.T) {
+	seen := map[int64]bool{}
+	for _, seedKey := range []string{"alice", "bob", "carol", "dave", "erin", "frank", "grace", "heidi"} {
+		for stageIndex, stage := range NewGame(seedKey).Stages {
+			require.Len(t, stage.HiddenStars, 1)
+			hidden := stage.HiddenStars[0]
+			assert.Equal(t, []int{333, 222, 444}[stageIndex], hidden.Points)
+			assert.Equal(t, int64(48), hidden.Y)
+			assert.Contains(t, []int64{48, 672}, hidden.X)
+			seen[hidden.X] = true
+		}
+	}
+	assert.True(t, seen[48])
+	assert.True(t, seen[672])
+}
+
+func TestHiddenStarsExtendTheVisibleScoreLimit(t *testing.T) {
+	game := NewGame("2026-12-12")
+	game.Stages[0].HiddenStars = []HiddenStar{{X: 360, Y: 800, Points: 333}}
+	game.Stages[1].HiddenStars = []HiddenStar{{X: 360, Y: 800, Points: 222}}
+	game.Stages[2].HiddenStars = []HiddenStar{{X: 360, Y: 800, Points: 444}}
+
+	result, err := game.ReplayDetailed(fullClearTrace(game, 5, 6))
+	require.NoError(t, err)
+	assert.Equal(t, MaxScore, result.Score)
+	assert.Equal(t, 8999, result.Score)
+	assert.Equal(t, 999, result.HiddenScore)
+	assert.Equal(t, []HiddenStarHit{{Stage: 1, Points: 333}, {Stage: 2, Points: 222}, {Stage: 3, Points: 444}}, result.HiddenHits)
+	assert.Less(t, result.ElapsedMS, int64(DurationMS))
 }
 
 func TestEarlyClearDoesNotExtendLaterMaps(t *testing.T) {

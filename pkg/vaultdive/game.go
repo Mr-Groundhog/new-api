@@ -20,7 +20,7 @@ const (
 	Layer3StartMS    = 34_000
 	ElevatorOpenMS   = 5_000
 	MaxScore         = 9999
-	maxLootScore     = 8_000
+	maxLootScore     = 8_600
 	MaxMovements     = DurationMS / StepMS
 	PlayerRadius     = 12
 	PlayerSpeed      = 480
@@ -33,6 +33,8 @@ const (
 	MagnetRadius     = 140.0
 	MagnetPull       = 260.0
 	LootsPerLayer    = 24
+	FirstLayerLoots  = 32
+	SecondLayerLoots = 26
 	InitialLootCount = 6
 	LastLootLeadMS   = 1_200
 )
@@ -153,8 +155,10 @@ func NewGameWithSeed(seed uint32) *Game {
 func randomizeLootValues(layer *Layer, layerIndex int, roll func(int) int) {
 	minimum, budget := 27, 1_000
 	switch layerIndex {
+	case 1:
+		minimum = 20
 	case 2:
-		minimum, budget = 60, 2_400
+		minimum, budget = 60, 3_000
 	case 3:
 		minimum, budget = 90, 4_600
 	}
@@ -171,7 +175,14 @@ func randomizeLootValues(layer *Layer, layerIndex int, roll func(int) int) {
 }
 
 func scheduleLootSpawns(layer *Layer, layerIndex int, random *mathrand.Rand) {
-	extraCount := LootsPerLayer - len(layer.Loots)
+	lootsPerLayer := LootsPerLayer
+	switch layerIndex {
+	case 1:
+		lootsPerLayer = FirstLayerLoots
+	case 2:
+		lootsPerLayer = SecondLayerLoots
+	}
+	extraCount := lootsPerLayer - len(layer.Loots)
 	if extraCount <= 0 {
 		return
 	}

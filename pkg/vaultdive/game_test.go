@@ -44,16 +44,16 @@ func TestLootScoresVaryAndIncreaseAcrossLayers(t *testing.T) {
 			require.Greater(t, highest, lowest)
 			previousMax = highest
 		}
-		require.LessOrEqual(t, total, 8_000)
+		require.LessOrEqual(t, total, 8_600)
 		totals[total] = struct{}{}
 	}
 	assert.Greater(t, len(totals), 1)
 }
 
-func TestHighestLootRollsTotalEightThousandPoints(t *testing.T) {
+func TestHighestLootRollsMatchLayerBudgets(t *testing.T) {
 	game := NewGameWithSeed(0)
 	maxRoll := func(choices int) int { return choices - 1 }
-	for index, expected := range []int{1_000, 2_400, 4_600} {
+	for index, expected := range []int{1_000, 3_000, 4_600} {
 		layer := &game.Layers[index]
 		randomizeLootValues(layer, index+1, maxRoll)
 		total := 0
@@ -66,9 +66,12 @@ func TestHighestLootRollsTotalEightThousandPoints(t *testing.T) {
 
 func TestLootSpawnsLeaveTimeBetweenPickupsAndBeforeEachElevatorDeadline(t *testing.T) {
 	game := NewGameWithSeed(0)
+	expectedCounts := []int{32, 26, LootsPerLayer}
+	minimumIntervals := []int64{600, 780, 800}
+	maximumIntervals := []int64{620, 800, 900}
 	for index, layer := range game.Layers {
 		start, end := layerBounds(index + 1)
-		require.Len(t, layer.Loots, 24)
+		require.Len(t, layer.Loots, expectedCounts[index])
 		previous := start
 		for position, loot := range layer.Loots {
 			if position < 6 {
@@ -76,8 +79,8 @@ func TestLootSpawnsLeaveTimeBetweenPickupsAndBeforeEachElevatorDeadline(t *testi
 				continue
 			}
 			interval := loot.SpawnAtMS - previous
-			assert.GreaterOrEqual(t, interval, int64(800))
-			assert.LessOrEqual(t, interval, int64(900))
+			assert.GreaterOrEqual(t, interval, minimumIntervals[index])
+			assert.LessOrEqual(t, interval, maximumIntervals[index])
 			assert.Zero(t, loot.SpawnAtMS%StepMS)
 			previous = loot.SpawnAtMS
 		}
@@ -85,11 +88,11 @@ func TestLootSpawnsLeaveTimeBetweenPickupsAndBeforeEachElevatorDeadline(t *testi
 	}
 }
 
-func TestLastPickupInOlderRoundStopsAtEightThousandPoints(t *testing.T) {
+func TestLastPickupInOlderRoundStopsAtEightThousandSixHundredPoints(t *testing.T) {
 	game := NewGameWithSeed(0)
 	game.Layer = LayerCount
 	game.ElapsedMS = DurationMS - 2*StepMS
-	game.Score = 7_990
+	game.Score = 8_590
 	game.Layers[LayerCount-1] = Layer{Loots: []Loot{{
 		X: game.Player.X, Y: game.Player.Y, R: 12, Value: 300,
 	}}}
@@ -99,7 +102,7 @@ func TestLastPickupInOlderRoundStopsAtEightThousandPoints(t *testing.T) {
 
 	game.Advance(DurationMS)
 	require.True(t, game.Finished)
-	assert.Equal(t, 8_000, game.FinalScore())
+	assert.Equal(t, 8_600, game.FinalScore())
 }
 
 func TestItemsApplyEffects(t *testing.T) {

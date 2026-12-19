@@ -120,26 +120,25 @@ func NewGame() *Game {
 
 func (game *Game) addCoin(x, y float64) {
 	coin := Coin{X: x, Y: y, Value: 1, R: 9, Phase: game.randomBetween(0, 7), Alive: true}
-	if game.randomBetween(0, 1) < .13 {
+	if game.randomBetween(0, 1) < .15 {
 		coin.Value, coin.R = 3, 12
 	}
 	game.Coins = append(game.Coins, coin)
 }
 
 func (game *Game) Multiplier() float64 {
-	if game.MultT > 0 {
-		return 2
-	}
+	multiplier := 1.0
 	if game.Combo >= 20 {
-		return 3
+		multiplier = 3
+	} else if game.Combo >= 10 {
+		multiplier = 2
+	} else if game.Combo >= 5 {
+		multiplier = 1.5
 	}
-	if game.Combo >= 10 {
-		return 2
+	if game.MultT > 0 {
+		multiplier *= 2
 	}
-	if game.Combo >= 5 {
-		return 1.5
-	}
-	return 1
+	return multiplier
 }
 
 func (game *Game) SetTarget(x, y float64) {
