@@ -141,6 +141,56 @@ describe('security sidebar visibility', () => {
   })
 })
 
+describe('game center sidebar entry', () => {
+  function sidebarTitles(admin?: object, user?: object) {
+    const { result } = sidebarFor(admin, user)
+    return result.current
+      .flatMap((group) => group.items)
+      .map((item) => item.title)
+  }
+
+  it('legacy configurations without a Game Center key keep it visible', () => {
+    const titles = sidebarTitles(
+      { personal: { enabled: true, welfareAirdrop: false } },
+      { personal: { enabled: true, welfareAirdrop: false } }
+    )
+    expect(titles).toContain('Game Center')
+  })
+
+  it('disabling Welfare Airdrop in admin settings keeps Game Center visible', () => {
+    const titles = sidebarTitles({
+      personal: { enabled: true, welfareAirdrop: false },
+    })
+    expect(titles).not.toContain('Welfare Airdrop')
+    expect(titles).toContain('Game Center')
+  })
+
+  it('disabling Game Center in admin settings hides it without hiding Welfare Airdrop', () => {
+    const titles = sidebarTitles({
+      personal: { enabled: true, gameCenter: false, welfareAirdrop: true },
+    })
+    expect(titles).not.toContain('Game Center')
+    expect(titles).toContain('Welfare Airdrop')
+  })
+
+  it('personal sidebar settings can hide Game Center without hiding Welfare Airdrop', () => {
+    const titles = sidebarTitles(undefined, {
+      personal: { enabled: true, gameCenter: false, welfareAirdrop: true },
+    })
+    expect(titles).not.toContain('Game Center')
+    expect(titles).toContain('Welfare Airdrop')
+  })
+
+  it('admin settings keep Game Center directly after Welfare Airdrop', () => {
+    const config = parseSidebarModulesAdmin(
+      '{"personal":{"enabled":true,"welfareAirdrop":true,"ticket":true}}'
+    )
+    const keys = Object.keys(config.personal)
+    expect(keys.indexOf('gameCenter')).toBe(keys.indexOf('welfareAirdrop') + 1)
+    expect(config.personal.gameCenter).toBe(true)
+  })
+})
+
 describe('audit log sidebar entry', () => {
   it('admin settings default Audit Logs to visible and preserve its independent toggle when saved', () => {
     const config = parseSidebarModulesAdmin(

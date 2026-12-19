@@ -145,6 +145,11 @@ export function SidebarModulesCard() {
           description: t('Limited-time credit giveaways'),
         },
         {
+          key: 'gameCenter',
+          title: t('Game Center'),
+          description: t('Daily mini-games and leaderboards'),
+        },
+        {
           key: 'ticket',
           title: t('Ticket Feedback'),
           description: t('Submit tickets and view admin replies'),

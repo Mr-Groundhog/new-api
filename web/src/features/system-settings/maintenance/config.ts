@@ -92,6 +92,7 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     personal: true,
     security: true,
     welfareAirdrop: true,
+    gameCenter: true,
     ticket: true,
     // 合作推广默认关闭，需管理员手动开启
     cooperation: false,
@@ -229,55 +230,41 @@ export function serializeHeaderNavModules(
 export function parseSidebarModulesAdmin(
   value: string | null | undefined
 ): SidebarModulesAdminConfig {
-  const defaults = cloneSidebarDefault()
+  const result = cloneSidebarDefault()
   // If empty string, null, or undefined, use default config
-  if (!value || value.trim() === '') return defaults
+  if (!value || value.trim() === '') return result
 
   try {
     const parsed = JSON.parse(value) as Record<string, unknown>
-    const result: SidebarModulesAdminConfig = {}
 
     Object.entries(parsed).forEach(([sectionKey, raw]) => {
       if (!raw || typeof raw !== 'object') return
 
-      const defaultSection = defaults[sectionKey] ?? { enabled: true }
-      const sectionConfig: SidebarSectionConfig = {
-        enabled: toBoolean(
-          (raw as Record<string, unknown>).enabled,
-          defaultSection.enabled ?? true
-        ),
+      const rawSection = raw as Record<string, unknown>
+      const defaultSection = SIDEBAR_MODULES_DEFAULT[sectionKey] ?? {
+        enabled: true,
       }
+      const sectionConfig = result[sectionKey] ?? { enabled: true }
 
-      Object.entries(raw as Record<string, unknown>).forEach(
-        ([moduleKey, moduleValue]) => {
-          if (moduleKey === 'enabled') return
-          sectionConfig[moduleKey] = toBoolean(
-            moduleValue,
-            defaultSection[moduleKey] ?? true
-          )
-        }
+      sectionConfig.enabled = toBoolean(
+        rawSection.enabled,
+        defaultSection.enabled ?? true
       )
+
+      Object.entries(rawSection).forEach(([moduleKey, moduleValue]) => {
+        if (moduleKey === 'enabled') return
+        sectionConfig[moduleKey] = toBoolean(
+          moduleValue,
+          defaultSection[moduleKey] ?? true
+        )
+      })
 
       result[sectionKey] = sectionConfig
     })
 
-    // Merge defaults to ensure expected sections exist
-    Object.entries(defaults).forEach(([sectionKey, config]) => {
-      if (!result[sectionKey]) {
-        result[sectionKey] = { ...config }
-        return
-      }
-
-      Object.entries(config).forEach(([moduleKey, moduleValue]) => {
-        if (!(moduleKey in result[sectionKey])) {
-          result[sectionKey][moduleKey] = moduleValue
-        }
-      })
-    })
-
     return result
   } catch {
-    return defaults
+    return cloneSidebarDefault()
   }
 }
 

@@ -144,6 +144,10 @@ export function SidebarModulesSection({
         title: t('Welfare Airdrop'),
         description: t('Limited-time credit giveaways users can claim.'),
       },
+      gameCenter: {
+        title: t('Game Center'),
+        description: t('Daily mini-games and leaderboards'),
+      },
       ticket: {
         title: t('Ticket Feedback'),
         description: t('User support tickets and admin replies.'),

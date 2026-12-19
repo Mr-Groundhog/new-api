@@ -69,7 +69,7 @@ func GameCenterStartEnabled() gin.HandlerFunc {
 
 func gameStartEnabled(disabledCode string, disabledMessage string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !setting.IsSidebarModuleEnabled("personal", "welfareAirdrop") {
+		if !setting.IsSidebarModuleEnabled("personal", "gameCenter") {
 			abortWithWebMessage(c, http.StatusForbidden, disabledCode, common.NewMessage(disabledMessage))
 			return
 		}
